@@ -41,6 +41,12 @@ Item {
   property string customAlias: ""
   property string customDestination: ""
   property bool notificationsEnabled: true
+  // Open the panel when a request arrives, instead of only flashing the icon.
+  property bool openOnRequest: true
+  // When the service last opened the panel itself; the widget holds back the
+  // answer keys for a moment after, so a keystroke meant for another window
+  // cannot accept or decline.
+  property double autoOpenedAt: 0
 
   property bool ready: false
   property string phase: "starting"
@@ -170,13 +176,15 @@ Item {
     customAlias = cleanAlias(parsed.alias)
     customDestination = validDestination(parsed.destination) ? String(parsed.destination || "") : ""
     notificationsEnabled = parsed.notifications !== false
+    openOnRequest = parsed.openOnRequest !== false
   }
 
   function saveSettings() {
     settingsFile.setText(JSON.stringify({
       alias: customAlias,
       destination: customDestination,
-      notifications: notificationsEnabled
+      notifications: notificationsEnabled,
+      openOnRequest: openOnRequest
     }, null, 2) + "\n")
   }
 
@@ -223,6 +231,11 @@ Item {
     startChooser("destination")
   }
 
+  function setOpenOnRequest(enabled) {
+    openOnRequest = enabled === true
+    saveSettings()
+  }
+
   function setNotifications(enabled) {
     notificationsEnabled = enabled === true
     saveSettings()
@@ -234,6 +247,7 @@ Item {
     customAlias = ""
     customDestination = ""
     notificationsEnabled = true
+    openOnRequest = true
     saveSettings()
     if (restart && receiverEnabled) restartDaemon()
     actionStatus = "Settings reset"
@@ -401,7 +415,20 @@ Item {
     ready = String(snapshot.daemon.status || "") === "running"
     phase = ready ? "running" : String(snapshot.daemon.status || "unavailable")
     if (snapshot.error && snapshot.error.message) lastError = concise(snapshot.error.message)
-    if (incoming && incoming.id && String(incoming.id) !== previousRequest) notifyIncoming(incoming)
+    if (incoming && incoming.id && String(incoming.id) !== previousRequest) {
+      notifyIncoming(incoming)
+      openForRequest()
+    }
+  }
+
+  // Through the shell's own summon, as the notification's click does, so it
+  // opens on the bar the shell chooses rather than on every monitor. Not over
+  // a locked session.
+  function openForRequest() {
+    if (!openOnRequest || !shell || typeof shell.summon !== "function") return
+    if (shell.sessionLocked === true) return
+    autoOpenedAt = Date.now()
+    shell.summon("io.github.nobledoodle.localsend")
   }
 
   function notifyIncoming(request) {

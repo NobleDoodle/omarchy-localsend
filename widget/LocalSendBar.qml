@@ -12,7 +12,8 @@ import qs.Ui
 // that works it, and every key works without a mouse:
 //   main      o receiver, f/d/c share, 1-9 send to device, a/n accept/decline,
 //             x cancel transfer or clear selection, r search, s settings, ? about
-//   settings  e device name, f save folder, n notifications, x reset, s back
+//   settings  e device name, f save folder, o open on request, n notifications,
+//             x reset, s back
 //   about     g source, i issue, u upstream, ? back
 // Escape leaves the name editor, then the view, then closes the panel.
 Panel {
@@ -84,7 +85,14 @@ Panel {
     return localsend.customAlias
   }
   readonly property bool customSettings: !!(localsend
-    && (localsend.customAlias !== "" || localsend.customDestination !== "" || !localsend.notificationsEnabled))
+    && (localsend.customAlias !== "" || localsend.customDestination !== ""
+        || !localsend.notificationsEnabled || !localsend.openOnRequest))
+
+  // True for a second after the service opened the panel for a request: the
+  // panel takes the keyboard, so a letter typed for another window must not
+  // land on a or n. The buttons wait too.
+  property bool answerHeld: false
+  readonly property bool canAnswer: hasIncoming && !answerHeld && !localsend.busy
 
   function showView(view) {
     editingName = false
@@ -141,6 +149,7 @@ Panel {
       if (key === "e") startEditingName()
       else if (key === "f") closeForChooser("destination")
       else if (key === "n") localsend.setNotifications(!localsend.notificationsEnabled)
+      else if (key === "o") localsend.setOpenOnRequest(!localsend.openOnRequest)
       return
     }
     if (aboutOpen) {
@@ -152,7 +161,7 @@ Panel {
 
     if (key === "o") { localsend.toggleReceiver(); return }
     if (!ready) return
-    if (hasIncoming && !localsend.busy) {
+    if (canAnswer) {
       if (key === "a") { localsend.acceptRequest(localsend.incoming.id); return }
       if (key === "n") { localsend.declineRequest(localsend.incoming.id); return }
     }
@@ -261,6 +270,25 @@ Panel {
     } else {
       editingName = false
     }
+  }
+
+  // A request opened the panel: show it on the main view, at the top.
+  Connections {
+    target: root.localsend
+    function onAutoOpenedAtChanged() {
+      root.answerHeld = true
+      answerHoldTimer.restart()
+      root.editingName = false
+      root.settingsOpen = false
+      root.aboutOpen = false
+      panelFlick.contentY = 0
+    }
+  }
+
+  Timer {
+    id: answerHoldTimer
+    interval: 1000
+    onTriggered: root.answerHeld = false
   }
 
   IpcHandler {
@@ -550,7 +578,10 @@ Panel {
                     bordered: true
                     foreground: root.foreground
                     fontFamily: root.fontFamily
-                    enabled: !root.localsend.busy
+                    enabled: root.canAnswer
+                    // The kit button does not dim itself when disabled.
+                    opacity: root.canAnswer ? 1 : 0.45
+                    Behavior on opacity { NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic } }
                     onClicked: if (root.hasIncoming) root.localsend.declineRequest(root.localsend.incoming.id)
                   }
 
@@ -560,7 +591,10 @@ Panel {
                     bordered: true
                     foreground: root.foreground
                     fontFamily: root.fontFamily
-                    enabled: !root.localsend.busy
+                    enabled: root.canAnswer
+                    // The kit button does not dim itself when disabled.
+                    opacity: root.canAnswer ? 1 : 0.45
+                    Behavior on opacity { NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic } }
                     onClicked: if (root.hasIncoming) root.localsend.acceptRequest(root.localsend.incoming.id)
                   }
                 }
@@ -761,6 +795,16 @@ Panel {
             keyText: "f"
             trailingGlyph: "󰝰"
             onActivated: root.closeForChooser("destination")
+          }
+
+          KeyRow {
+            visible: root.settingsOpen
+            iconText: "\u{F03CB}"
+            label: "Open the panel on a request"
+            keyText: "o"
+            hasSwitch: true
+            checked: !!(root.localsend && root.localsend.openOnRequest)
+            onActivated: root.localsend.setOpenOnRequest(!root.localsend.openOnRequest)
           }
 
           KeyRow {

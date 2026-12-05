@@ -25,7 +25,8 @@ gh attestation verify localsend-controller-x86_64-unknown-linux-gnu \
 - **Receiver on/off switch.** The panel's first row is a switch. You can also right-click the bar icon or press `o` with the panel open. Off stops the controller completely: nothing listens on port `53317` and nothing is announced to the network. A pending request is declined and an active transfer is cancelled. The choice is kept across shell restarts in `$XDG_STATE_HOME/omarchy/localsend-receiver`.
 - **Bar icon from the bar's own icon font.** The icon is now the Material Design broadcast glyph 󱜠, with 󱜡 when the receiver is off. It takes the same size, weight and color as the other bar icons. The urgent color and a slow pulse mark a waiting request, and the tooltip shows the receiver's state and how many devices are nearby.
 - **Panel laid out like Omarchroma, with a key for everything.** A glyph header with Settings and About at its right, then rows that each show the key that works them: the receiver switch, Files, Folder and Clipboard, and every nearby device (digits `1`–`9` send to it). Accept, Decline, Cancel and Clear have keys too. Escape backs out of a view before it closes the panel.
-- **Settings.** Device name (what nearby devices see), the folder received files save to, and whether an incoming request sends a notification. They are kept in `$XDG_STATE_HOME/omarchy/localsend-settings.json` and passed to the controller as arguments. A new name or folder restarts the receiver, so it is refused while a request or transfer is in progress. The name field exists only while you edit it, because an editable text field in the shell reads the clipboard on every change.
+- **Settings.** Device name (what nearby devices see), the folder received files save to, whether an incoming request opens the panel by itself (on by default), and whether it sends a notification. They are kept in `$XDG_STATE_HOME/omarchy/localsend-settings.json` and passed to the controller as arguments. A new name or folder restarts the receiver, so it is refused while a request or transfer is in progress. The name field exists only while you edit it, because an editable text field in the shell reads the clipboard on every change.
+- **The panel opens for a request.** When a device asks to send you something, the panel opens on its own, on the main view, instead of only flashing the bar icon. Not while the screen is locked. Because it takes the keyboard, Accept and Decline (and `a` / `n`) wait one second after it opens, so a letter typed for another window cannot answer for you. Turn it off in Settings (`o`).
 - **About.** Plugin and controller versions, port, fingerprint, license, and links to this fork and to upstream.
 
 ### Known, not changed
@@ -107,7 +108,7 @@ Keyboard shortcuts while the panel is open:
 | `a` / `n` | Accept / decline an incoming request |
 | `x` or `Delete` | Cancel the active transfer, or else clear the selection |
 | `r` | Search for nearby devices |
-| `s` | Settings: `e` device name, `f` save folder, `n` notifications, `x` reset, `s` back |
+| `s` | Settings: `e` device name, `f` save folder, `o` open on request, `n` notifications, `x` reset, `s` back |
 | `?` | About: `g` source, `i` report an issue, `u` upstream, `?` back |
 | `Esc` | Leave the name field or view, then close the panel |
 | `Tab` | Move to the neighboring bar panel |
