@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "bredda.localsend",
   "name": "LocalSend",
-  "version": "2.0.4",
+  "version": "2.0.5",
   "author": "bredda",
   "license": "MIT",
   "description": "Run LocalSend headlessly and manage nearby devices, sharing, and incoming transfers from the Omarchy bar.",

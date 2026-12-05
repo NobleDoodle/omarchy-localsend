@@ -1,4 +1,29 @@
-# LocalSend for Omarchy
+# LocalSend for Omarchy (NobleDoodle fork)
+
+This is a fork of [cryptobredda/omarchy-localsend](https://github.com/cryptobredda/omarchy-localsend) with the fixes below. They were found by a full security and reliability review of upstream `52ddbdd`; the review turned up no serious security problems. The fixes are also offered upstream as a pull request. The plugin id stays `bredda.localsend`, so install either this fork or upstream, not both.
+
+## Fixes in this fork
+
+| Fix | Upstream | What changes for you |
+| --- | --- | --- |
+| **The controller no longer crashes when the shell restarts.** The daemon wrote events with `println!`. When `omarchy-shell` exited or restarted, that write failed on the closed pipe and panicked. The panic message then failed on the closed stderr too, and the double panic aborted the process (SIGABRT, a core dump every time). Writes now report failure instead of panicking, and a closed stdout shuts the daemon down cleanly. | [#6](https://github.com/cryptobredda/omarchy-localsend/issues/6) | No core dumps in `coredumpctl` after shell restarts. |
+| **No more polling every 1.5 seconds.** The panel asked for a fresh snapshot every 1.5 s even when closed. Each request started the bash launcher, which re-hashed the 6.8 MB controller, plus a new controller process: about 40 process launches a minute. Now the daemon prints a `changed` event when something happens, and the panel refreshes on it. A 15 s fallback poll remains, and polling is fast only during an active transfer. | — | Less background CPU use and fewer wakeups on battery. |
+| **Received text messages no longer look like lost files.** A LocalSend text message is copied to the clipboard on Accept and never saved. The activity list showed it as a `<uuid>.txt` file marked COMPLETE, next to "Incoming files save to ~/Downloads". It now reads **Text message · COPIED**. | [#13](https://github.com/cryptobredda/omarchy-localsend/issues/13) | The text is in your clipboard, as before; the list now says so. |
+| **The receiver starts on Omarchy releases that hide `__sourceDir`.** Some 4.x releases (from 4.0.3) stripped the plugin's own directory from its manifest, so the receiver stayed on STARTING forever. The service now falls back to its own file location. Current Omarchy is not affected. | [#7](https://github.com/cryptobredda/omarchy-localsend/issues/7), [#10](https://github.com/cryptobredda/omarchy-localsend/issues/10) | Works on those older releases too. |
+
+The fork runs its own controller release, [`controller-v2.0.4`](https://github.com/NobleDoodle/omarchy-localsend/releases/tag/controller-v2.0.4). This repository's release workflow built it from the tagged source on GitHub-hosted runners and published a build-provenance attestation. As upstream does, the launcher pins its exact size and SHA-256 in `controller-release.env` and checks both before every run. To check it yourself:
+
+```bash
+gh attestation verify localsend-controller-x86_64-unknown-linux-gnu \
+  --repo NobleDoodle/omarchy-localsend \
+  --signer-workflow NobleDoodle/omarchy-localsend/.github/workflows/release-controller.yml \
+  --source-ref refs/tags/controller-v2.0.4
+```
+
+### Known, not changed
+
+- The receiver listens on TCP/UDP `53317` on every network while the shell runs. It announces your LocalSend alias, or your hostname if there is none. There is no off switch, as upstream. Nothing is ever accepted without your click.
+- Incoming requests show the alias the sender chose. Any device on the network can call itself "Alex's Phone", so accept only what you expect.
 
 A native Omarchy Shell integration for [LocalSend](https://localsend.org/) that runs entirely in the background. Discover devices, choose files or clipboard text, review incoming requests, and track transfers without opening the LocalSend GUI.
 
@@ -23,10 +48,10 @@ A native Omarchy Shell integration for [LocalSend](https://localsend.org/) that 
 Quit any running LocalSend GUI first because both receivers use port `53317`, then run:
 
 ```bash
-omarchy plugin add https://github.com/cryptobredda/omarchy-localsend --enable --yes
+omarchy plugin add https://github.com/NobleDoodle/omarchy-localsend --enable --yes
 ```
 
-The plugin appears in the right side of the bar by default. On first use, its reviewed launcher downloads the checksum-pinned x86-64 controller from the repository's attested GitHub release. Rust is not required for installation, and the verified controller is reused while offline.
+The plugin appears in the right side of the bar by default. On first use, its reviewed launcher downloads the checksum-pinned x86-64 controller from this fork's attested GitHub release. Rust is not required for installation, and the verified controller is reused while offline.
 
 Runtime requirements:
 
