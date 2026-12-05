@@ -17,9 +17,18 @@ Panel {
   readonly property color foreground: bar ? bar.foreground : Color.foreground
   readonly property color urgent: bar ? bar.urgent : Color.urgent
   readonly property color dim: Qt.darker(foreground, 1.55)
-  readonly property color barIconColor: localsend && localsend.incoming
-    ? urgent
-    : (localsend && localsend.ready ? barForeground : Qt.darker(barForeground, 1.65))
+  readonly property bool receiverOn: !localsend || localsend.receiverEnabled
+  readonly property bool hasIncoming: !!(localsend && localsend.incoming)
+  // md-broadcast / md-broadcast-off, like Bluetooth's on and off glyphs.
+  readonly property string barGlyph: receiverOn ? "\u{F1720}" : "\u{F1721}"
+  readonly property string barTooltip: {
+    if (!localsend) return "LocalSend"
+    if (!receiverOn) return "LocalSend is off\nRight-click to turn it on"
+    if (hasIncoming) return "LocalSend: incoming request"
+    if (!localsend.ready) return "LocalSend is starting"
+    var count = localsend.onlineDeviceCount
+    return "LocalSend: " + count + (count === 1 ? " device nearby" : " devices nearby") + "\nRight-click to turn it off"
+  }
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
   readonly property bool payloadReady: localsend && localsend.payloadKind !== ""
   readonly property var nearbyDevices: {
@@ -126,29 +135,27 @@ Panel {
     id: button
     anchors.fill: parent
     bar: root.bar
-    iconComponent: Component {
-      Item {
-        LocalSendIcon {
-          id: symbolicIcon
-          anchors.centerIn: parent
-          iconSize: Style.space(12)
-          color: root.barIconColor
-
-          SequentialAnimation on opacity {
-            running: root.localsend && root.localsend.incoming !== null
-            loops: Animation.Infinite
-            NumberAnimation { to: 0.48; duration: 650; easing.type: Easing.InOutQuad }
-            NumberAnimation { to: 1.0; duration: 650; easing.type: Easing.InOutQuad }
-          }
-        }
-      }
-    }
+    text: root.barGlyph
+    // An incoming request waits for a decision: urgent color, slow pulse.
+    active: root.hasIncoming
+    tooltipText: root.barTooltip
     onPressed: function(buttonCode) {
-      if (buttonCode === Qt.MiddleButton) {
-        if (root.localsend) root.localsend.refresh()
+      if (buttonCode === Qt.RightButton) {
+        if (root.localsend) root.localsend.toggleReceiver()
+      } else if (buttonCode === Qt.MiddleButton) {
+        if (root.localsend && root.receiverOn) root.localsend.refresh()
       } else {
         root.toggle()
       }
+    }
+
+    SequentialAnimation on opacity {
+      // A zero duration (animations turned off) would spin; stay solid then.
+      running: root.hasIncoming && Style.duration(650) > 0
+      loops: Animation.Infinite
+      onRunningChanged: if (!running) button.opacity = 1
+      NumberAnimation { to: 0.5; duration: Style.duration(650); easing.type: Easing.InOutQuad }
+      NumberAnimation { to: 1.0; duration: Style.duration(650); easing.type: Easing.InOutQuad }
     }
   }
 
@@ -170,7 +177,9 @@ Panel {
       onTextKey: function(text) {
         if (!root.localsend) return
         var key = String(text || "").toLowerCase()
-        if (key === "r") root.localsend.refresh()
+        if (key === "o") root.localsend.toggleReceiver()
+        else if (key === "r") root.localsend.refresh()
+        else if (!root.localsend.ready) return
         else if (key === "f") root.closeForChooser("files")
         else if (key === "d") root.closeForChooser("folder")
         else if (key === "c") root.localsend.chooseClipboard()
@@ -197,10 +206,14 @@ Panel {
             title: root.localsend && root.localsend.daemon.alias
               ? String(root.localsend.daemon.alias)
               : "LocalSend"
-            meta: root.localsend && root.localsend.ready
-              ? "RECEIVER READY"
-              : (root.localsend ? String(root.localsend.phase || "STARTING") : "STARTING")
-            detail: root.localsend ? root.localsend.onlineDeviceCount + " NEARBY" : "0 NEARBY"
+            meta: !root.receiverOn
+              ? "RECEIVER OFF"
+              : (root.localsend && root.localsend.ready
+                ? "RECEIVER READY"
+                : (root.localsend ? String(root.localsend.phase || "STARTING").toUpperCase() : "STARTING"))
+            detail: !root.receiverOn
+              ? "HIDDEN FROM NEARBY DEVICES"
+              : (root.localsend ? root.localsend.onlineDeviceCount + " NEARBY" : "0 NEARBY")
             foreground: root.foreground
             fontFamily: root.fontFamily
             iconOpacity: root.localsend && root.localsend.ready ? 1.0 : 0.48
@@ -215,13 +228,35 @@ Panel {
               }
             }
             trailingControl: Component {
-              PanelActionButton {
-                iconText: root.localsend && root.localsend.daemon.refreshing ? "󰑓" : "󰑐"
-                tooltipText: "Refresh nearby devices"
-                foreground: root.foreground
-                fontFamily: root.fontFamily
-                enabled: root.localsend && root.localsend.ready && !root.localsend.busy
-                onClicked: root.localsend.refresh()
+              Row {
+                spacing: Style.space(10)
+
+                PanelActionButton {
+                  anchors.verticalCenter: parent.verticalCenter
+                  visible: root.receiverOn
+                  iconText: root.localsend && root.localsend.daemon.refreshing ? "󰑓" : "󰑐"
+                  tooltipText: "Refresh nearby devices (R)"
+                  foreground: root.foreground
+                  fontFamily: root.fontFamily
+                  enabled: root.localsend && root.localsend.ready && !root.localsend.busy
+                  onClicked: root.localsend.refresh()
+                }
+
+                ToggleSwitch {
+                  id: receiverSwitch
+                  anchors.verticalCenter: parent.verticalCenter
+                  checked: root.receiverOn
+                  foreground: root.foreground
+                  onToggled: if (root.localsend) root.localsend.toggleReceiver()
+
+                  PanelToolTip {
+                    visible: receiverSwitch.containsMouse
+                    text: root.receiverOn
+                      ? "Turn the receiver off (O)"
+                      : "Turn the receiver on (O)"
+                    fontFamily: root.fontFamily
+                  }
+                }
               }
             }
           }
@@ -471,9 +506,11 @@ Panel {
             Text {
               visible: root.nearbyDevices.length === 0
               width: parent.width
-              text: root.localsend && root.localsend.ready
-                ? "No nearby devices found."
-                : "Starting the LocalSend receiver..."
+              text: !root.receiverOn
+                ? "LocalSend is off. Turn it on to send and receive."
+                : (root.localsend && root.localsend.ready
+                  ? "No nearby devices found."
+                  : "Starting the LocalSend receiver...")
               color: root.dim
               font.family: root.fontFamily
               font.pixelSize: Style.font.body

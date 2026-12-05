@@ -20,9 +20,14 @@ gh attestation verify localsend-controller-x86_64-unknown-linux-gnu \
   --source-ref refs/tags/controller-v2.0.4
 ```
 
+## Added in this fork
+
+- **Receiver on/off switch.** The panel header has a switch, as the Bluetooth panel does. You can also right-click the bar icon or press `O` with the panel open. Off stops the controller completely: nothing listens on port `53317` and nothing is announced to the network. A pending request is declined and an active transfer is cancelled. The choice is kept across shell restarts in `$XDG_STATE_HOME/omarchy/localsend-receiver`.
+- **Bar icon from the bar's own icon font.** The icon is now the Material Design broadcast glyph 󱜠, with 󱜡 when the receiver is off. It takes the same size, weight and color as the other bar icons. The urgent color and a slow pulse mark a waiting request, and the tooltip shows the receiver's state and how many devices are nearby.
+
 ### Known, not changed
 
-- The receiver listens on TCP/UDP `53317` on every network while the shell runs. It announces your LocalSend alias, or your hostname if there is none. There is no off switch, as upstream. Nothing is ever accepted without your click.
+- While the receiver is on, it listens on TCP/UDP `53317` on every network and announces your LocalSend alias, or your hostname if there is none. Nothing is ever accepted without your click. Turn it off on untrusted networks.
 - Incoming requests show the alias the sender chose. Any device on the network can call itself "Alex's Phone", so accept only what you expect.
 
 A native Omarchy Shell integration for [LocalSend](https://localsend.org/) that runs entirely in the background. Discover devices, choose files or clipboard text, review incoming requests, and track transfers without opening the LocalSend GUI.
@@ -31,7 +36,8 @@ A native Omarchy Shell integration for [LocalSend](https://localsend.org/) that 
 
 ## Features
 
-- Theme-controlled symbolic status-bar icon
+- Bar icon from the bar's icon font, with an off state
+- Receiver on/off switch (panel header, right-click, or `o`)
 - Official colored LocalSend icon inside the panel
 - Nearby-device discovery over LocalSend protocol v2.2
 - File, folder, and clipboard-text sharing
@@ -90,6 +96,7 @@ Keyboard shortcuts while the panel is open:
 
 | Key | Action |
 | --- | --- |
+| `o` | Turn the receiver on or off |
 | `r` | Refresh nearby devices |
 | `f` | Choose files |
 | `d` | Choose a folder |

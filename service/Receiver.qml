@@ -18,6 +18,16 @@ Item {
   }
   readonly property string controllerPath: sourceDir === "" ? "" : sourceDir + "/bin/localsend-controller"
 
+  // The receiver switch. Off stops the daemon entirely: nothing listens on
+  // the LocalSend port and nothing is announced. Remembered across restarts
+  // in $XDG_STATE_HOME/omarchy/localsend-receiver.
+  readonly property string receiverStatePath: {
+    var stateHome = Quickshell.env("XDG_STATE_HOME")
+    if (!stateHome) stateHome = Quickshell.env("HOME") + "/.local/state"
+    return stateHome + "/omarchy/localsend-receiver"
+  }
+  property bool receiverEnabled: true
+
   property bool ready: false
   property string phase: "starting"
   property string lastError: ""
@@ -95,7 +105,42 @@ Item {
     return parts.length > 0 ? parts[parts.length - 1] : String(path || "")
   }
 
+  function setReceiverEnabled(enabled) {
+    var on = enabled === true
+    if (on === receiverEnabled) return
+    receiverEnabled = on
+    receiverStateFile.setText(on ? "on\n" : "off\n")
+    if (on) {
+      lastError = ""
+      _restartAttempt = 0
+      startDaemon()
+      return
+    }
+    _intentionalStop = true
+    restartTimer.stop()
+    launchTimer.stop()
+    startupTimeout.stop()
+    _rpcQueue = []
+    _snapshotQueued = false
+    clearPayload()
+    ready = false
+    phase = "off"
+    lastError = ""
+    actionStatus = ""
+    // SIGTERM: the daemon declines a pending request and cancels an active
+    // transfer before it exits.
+    if (daemonProcess.running) daemonProcess.running = false
+  }
+
+  function toggleReceiver() {
+    setReceiverEnabled(!receiverEnabled)
+  }
+
   function startDaemon() {
+    if (!receiverEnabled) {
+      phase = "off"
+      return
+    }
     if (controllerPath === "" || daemonProcess.running) return
     _intentionalStop = false
     ready = false
@@ -105,7 +150,7 @@ Item {
   }
 
   function scheduleRestart(immediate) {
-    if (_intentionalStop || controllerPath === "") return
+    if (_intentionalStop || !receiverEnabled || controllerPath === "") return
     var delay = immediate === true ? 200 : Math.min(30000, 1000 * Math.pow(2, Math.min(_restartAttempt, 5)))
     _restartAttempt++
     restartTimer.interval = delay
@@ -113,6 +158,7 @@ Item {
   }
 
   function restartDaemon() {
+    if (!receiverEnabled) return
     _restartRequested = true
     _intentionalStop = false
     ready = false
@@ -358,12 +404,25 @@ Item {
 
   onControllerPathChanged: if (controllerPath !== "") launchTimer.restart()
 
+  Component.onCompleted: {
+    receiverEnabled = String(receiverStateFile.text() || "").trim() !== "off"
+    if (!receiverEnabled) phase = "off"
+  }
+
   Component.onDestruction: {
     _intentionalStop = true
     restartTimer.stop()
     if (rpcProcess.running) rpcProcess.running = false
     if (chooserProcess.running) chooserProcess.running = false
     if (daemonProcess.running) daemonProcess.running = false
+  }
+
+  FileView {
+    id: receiverStateFile
+    path: root.receiverStatePath
+    blockLoading: true
+    atomicWrites: true
+    printErrors: false
   }
 
   Timer {
@@ -442,7 +501,7 @@ Item {
       startupTimeout.stop()
       root.ready = false
       root._eventDriven = false
-      root.phase = "stopped"
+      root.phase = root.receiverEnabled ? "stopped" : "off"
       root.daemon = ({})
       root.devices = []
       root.incoming = null
