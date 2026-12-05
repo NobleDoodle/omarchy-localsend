@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import Quickshell.Wayland
 
 Item {
   id: root
@@ -47,6 +48,19 @@ Item {
   // answer keys for a moment after, so a keystroke meant for another window
   // cannot accept or decline.
   property double autoOpenedAt: 0
+  // Away: hide from nearby devices after this many minutes without keyboard
+  // or mouse input (0 = never), and while the session is locked. Both come
+  // back on their own when you do; the receiver switch is left as it was.
+  readonly property var idleChoices: [0, 5, 10, 15, 30, 60]
+  property int hideAfterIdleMinutes: 0
+  property bool hideWhenLocked: true
+  property bool _idle: false
+  property bool _barLocked: false
+  readonly property bool sessionLocked: _barLocked || !!(shell && shell.sessionLocked)
+  // Hidden because you are away. Waits for a running transfer to finish.
+  property bool awayHidden: false
+  property string awayReason: ""
+  readonly property bool shouldRun: receiverEnabled && !awayHidden
 
   property bool ready: false
   property string phase: "starting"
@@ -130,26 +144,7 @@ Item {
     if (on === receiverEnabled) return
     receiverEnabled = on
     receiverStateFile.setText(on ? "on\n" : "off\n")
-    if (on) {
-      lastError = ""
-      _restartAttempt = 0
-      startDaemon()
-      return
-    }
-    _intentionalStop = true
-    restartTimer.stop()
-    launchTimer.stop()
-    startupTimeout.stop()
-    _rpcQueue = []
-    _snapshotQueued = false
-    clearPayload()
-    ready = false
-    phase = "off"
-    lastError = ""
-    actionStatus = ""
-    // SIGTERM: the daemon declines a pending request and cancels an active
-    // transfer before it exits.
-    if (daemonProcess.running) daemonProcess.running = false
+    syncRunning()
   }
 
   function toggleReceiver() {
@@ -177,6 +172,9 @@ Item {
     customDestination = validDestination(parsed.destination) ? String(parsed.destination || "") : ""
     notificationsEnabled = parsed.notifications !== false
     openOnRequest = parsed.openOnRequest !== false
+    hideWhenLocked = parsed.hideWhenLocked !== false
+    var minutes = Number(parsed.hideAfterIdleMinutes)
+    hideAfterIdleMinutes = idleChoices.indexOf(minutes) !== -1 ? minutes : 0
   }
 
   function saveSettings() {
@@ -184,7 +182,9 @@ Item {
       alias: customAlias,
       destination: customDestination,
       notifications: notificationsEnabled,
-      openOnRequest: openOnRequest
+      openOnRequest: openOnRequest,
+      hideAfterIdleMinutes: hideAfterIdleMinutes,
+      hideWhenLocked: hideWhenLocked
     }, null, 2) + "\n")
   }
 
@@ -231,6 +231,74 @@ Item {
     startChooser("destination")
   }
 
+  function setHideWhenLocked(enabled) {
+    hideWhenLocked = enabled === true
+    saveSettings()
+    evaluateAway()
+  }
+
+  // Off, 5, 10, 15, 30, 60 minutes, then Off again.
+  function cycleIdleMinutes() {
+    var index = idleChoices.indexOf(hideAfterIdleMinutes)
+    hideAfterIdleMinutes = idleChoices[(index + 1) % idleChoices.length]
+    _idle = false
+    saveSettings()
+    evaluateAway()
+  }
+
+  // The bar knows the lock state; its widget passes it on.
+  function setBarLocked(locked) {
+    _barLocked = locked === true
+  }
+
+  function awayReasonNow() {
+    if (hideWhenLocked && sessionLocked) return "locked"
+    if (hideAfterIdleMinutes > 0 && _idle) return "idle"
+    return ""
+  }
+
+  function evaluateAway() {
+    var reason = awayReasonNow()
+    if (reason === "") {
+      awayHidden = false
+      awayReason = ""
+    } else if (awayHidden || !hasActiveTransfer) {
+      // A transfer in progress finishes first; this runs again when it does.
+      awayHidden = true
+      awayReason = reason
+    }
+    syncRunning()
+  }
+
+  function syncRunning() {
+    if (shouldRun) {
+      if (!daemonProcess.running && !restartTimer.running && !launchTimer.running) {
+        lastError = ""
+        _restartAttempt = 0
+        startDaemon()
+      }
+      return
+    }
+    stopDaemon()
+  }
+
+  function stopDaemon() {
+    _intentionalStop = true
+    restartTimer.stop()
+    launchTimer.stop()
+    startupTimeout.stop()
+    _rpcQueue = []
+    _snapshotQueued = false
+    clearPayload()
+    ready = false
+    phase = receiverEnabled ? "away" : "off"
+    lastError = ""
+    actionStatus = ""
+    // SIGTERM: the daemon declines a pending request and cancels an active
+    // transfer before it exits.
+    if (daemonProcess.running) daemonProcess.running = false
+  }
+
   function setOpenOnRequest(enabled) {
     openOnRequest = enabled === true
     saveSettings()
@@ -248,15 +316,18 @@ Item {
     customDestination = ""
     notificationsEnabled = true
     openOnRequest = true
+    hideAfterIdleMinutes = 0
+    hideWhenLocked = true
     saveSettings()
+    evaluateAway()
     if (restart && receiverEnabled) restartDaemon()
     actionStatus = "Settings reset"
     actionStatusTimer.restart()
   }
 
   function startDaemon() {
-    if (!receiverEnabled) {
-      phase = "off"
+    if (!shouldRun) {
+      phase = receiverEnabled ? "away" : "off"
       return
     }
     if (controllerPath === "" || daemonProcess.running) return
@@ -271,7 +342,7 @@ Item {
   }
 
   function scheduleRestart(immediate) {
-    if (_intentionalStop || !receiverEnabled || controllerPath === "") return
+    if (_intentionalStop || !shouldRun || controllerPath === "") return
     var delay = immediate === true ? 200 : Math.min(30000, 1000 * Math.pow(2, Math.min(_restartAttempt, 5)))
     _restartAttempt++
     restartTimer.interval = delay
@@ -279,7 +350,7 @@ Item {
   }
 
   function restartDaemon() {
-    if (!receiverEnabled) return
+    if (!shouldRun) return
     _restartRequested = true
     _intentionalStop = false
     ready = false
@@ -549,7 +620,15 @@ Item {
     receiverEnabled = String(receiverStateFile.text() || "").trim() !== "off"
     loadSettings()
     if (!receiverEnabled) phase = "off"
+    // Started while already locked: stay hidden from the first launch.
+    var reason = awayReasonNow()
+    awayHidden = reason !== ""
+    awayReason = reason
   }
+
+  onSessionLockedChanged: evaluateAway()
+  on_IdleChanged: evaluateAway()
+  onHasActiveTransferChanged: if (!hasActiveTransfer) evaluateAway()
 
   Component.onDestruction: {
     _intentionalStop = true
@@ -565,6 +644,22 @@ Item {
     blockLoading: true
     atomicWrites: true
     printErrors: false
+  }
+
+  // Recreated whenever the period changes: a retimed IdleMonitor can keep a
+  // stale idle state (the shell's idle service works around the same thing).
+  Loader {
+    id: idleLoader
+    active: root.hideAfterIdleMinutes > 0
+    property int minutes: root.hideAfterIdleMinutes
+    onMinutesChanged: if (active) { active = false; active = Qt.binding(function() { return root.hideAfterIdleMinutes > 0 }) }
+    sourceComponent: IdleMonitor {
+      timeout: root.hideAfterIdleMinutes * 60
+      // A playing video holds the session awake, and so this too.
+      respectInhibitors: true
+      onIsIdleChanged: root._idle = isIdle
+      Component.onDestruction: root._idle = false
+    }
   }
 
   FileView {
@@ -651,7 +746,7 @@ Item {
       startupTimeout.stop()
       root.ready = false
       root._eventDriven = false
-      root.phase = root.receiverEnabled ? "stopped" : "off"
+      root.phase = root.shouldRun ? "stopped" : (root.receiverEnabled ? "away" : "off")
       root.daemon = ({})
       root.devices = []
       root.incoming = null

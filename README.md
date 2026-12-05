@@ -26,12 +26,13 @@ gh attestation verify localsend-controller-x86_64-unknown-linux-gnu \
 - **Bar icon from the bar's own icon font.** The icon is now the Material Design broadcast glyph 󱜠, with 󱜡 when the receiver is off. It takes the same size, weight and color as the other bar icons. The urgent color and a slow pulse mark a waiting request, and the tooltip shows the receiver's state and how many devices are nearby.
 - **Panel laid out like Omarchroma, with a key for everything.** A glyph header with Settings and About at its right, then rows that each show the key that works them: the receiver switch, Files, Folder and Clipboard, and every nearby device (digits `1`–`9` send to it). Accept, Decline, Cancel and Clear have keys too. Escape backs out of a view before it closes the panel.
 - **Settings.** Device name (what nearby devices see), the folder received files save to, whether an incoming request opens the panel by itself (on by default), and whether it sends a notification. They are kept in `$XDG_STATE_HOME/omarchy/localsend-settings.json` and passed to the controller as arguments. A new name or folder restarts the receiver, so it is refused while a request or transfer is in progress. The name field exists only while you edit it, because an editable text field in the shell reads the clipboard on every change.
+- **Hidden while you are away.** Two settings stop the receiver for you and bring it back when you return: **Hide after inactivity** (Off, 5, 10, 15, 30 or 60 minutes without keyboard or mouse input; a playing video counts as present, the way it keeps the screen on) and **Hide while locked** (on by default). A transfer already running finishes first. The receiver switch is left as you set it, and the bar icon shows the off glyph while hidden.
 - **The panel opens for a request.** When a device asks to send you something, the panel opens on its own, on the main view, instead of only flashing the bar icon. Not while the screen is locked. Because it takes the keyboard, Accept and Decline (and `a` / `n`) wait one second after it opens, so a letter typed for another window cannot answer for you. Turn it off in Settings (`o`).
 - **About.** Plugin and controller versions, port, fingerprint, license, and links to this fork and to upstream.
 
 ### Known, not changed
 
-- While the receiver is on, it listens on TCP/UDP `53317` on every network and announces your LocalSend alias, or your hostname if there is none. Nothing is ever accepted without your click. Turn it off on untrusted networks.
+- While the receiver is on and you are present, it listens on TCP/UDP `53317` on every network and announces your device name. Nothing is ever accepted without your click. Turn it off on untrusted networks.
 - Incoming requests show the alias the sender chose. Any device on the network can call itself "Alex's Phone", so accept only what you expect.
 
 A native Omarchy Shell integration for [LocalSend](https://localsend.org/) that runs entirely in the background. Discover devices, choose files or clipboard text, review incoming requests, and track transfers without opening the LocalSend GUI.
@@ -108,7 +109,7 @@ Keyboard shortcuts while the panel is open:
 | `a` / `n` | Accept / decline an incoming request |
 | `x` or `Delete` | Cancel the active transfer, or else clear the selection |
 | `r` | Search for nearby devices |
-| `s` | Settings: `e` device name, `f` save folder, `o` open on request, `n` notifications, `x` reset, `s` back |
+| `s` | Settings: `e` device name, `f` save folder, `t` hide after inactivity, `w` hide while locked, `o` open on request, `n` notifications, `x` reset, `s` back |
 | `?` | About: `g` source, `i` report an issue, `u` upstream, `?` back |
 | `Esc` | Leave the name field or view, then close the panel |
 | `Tab` | Move to the neighboring bar panel |

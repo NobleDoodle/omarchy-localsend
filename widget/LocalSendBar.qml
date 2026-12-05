@@ -12,8 +12,8 @@ import qs.Ui
 // that works it, and every key works without a mouse:
 //   main      o receiver, f/d/c share, 1-9 send to device, a/n accept/decline,
 //             x cancel transfer or clear selection, r search, s settings, ? about
-//   settings  e device name, f save folder, o open on request, n notifications,
-//             x reset, s back
+//   settings  e device name, f save folder, t hide after inactivity, w hide
+//             while locked, o open on request, n notifications, x reset, s back
 //   about     g source, i issue, u upstream, ? back
 // Escape leaves the name editor, then the view, then closes the panel.
 Panel {
@@ -31,14 +31,24 @@ Panel {
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
 
   readonly property bool receiverOn: !localsend || localsend.receiverEnabled
+  // On, but hidden for now because you are idle or the screen is locked.
+  readonly property bool awayHidden: !!(localsend && localsend.receiverEnabled && localsend.awayHidden)
+  readonly property bool visibleNow: receiverOn && !awayHidden
+  readonly property string awayText: !localsend ? ""
+    : localsend.awayReason === "locked" ? "while the screen is locked" : "while you are away"
+  // The bar is told when the session locks; the service is not, so pass it on.
+  readonly property bool barLocked: !!(bar && bar.sessionLocked)
+  onBarLockedChanged: if (localsend) localsend.setBarLocked(barLocked)
+  onLocalsendChanged: if (localsend) localsend.setBarLocked(barLocked)
   readonly property bool ready: !!(localsend && localsend.ready)
   readonly property bool hasIncoming: !!(localsend && localsend.incoming)
   readonly property bool payloadReady: !!(localsend && localsend.payloadKind !== "")
   // md-broadcast / md-broadcast-off, like Bluetooth's on and off glyphs.
-  readonly property string barGlyph: receiverOn ? "\u{F1720}" : "\u{F1721}"
+  readonly property string barGlyph: visibleNow ? "\u{F1720}" : "\u{F1721}"
   readonly property string barTooltip: {
     if (!localsend) return "LocalSend"
     if (!receiverOn) return "LocalSend is off\nRight-click to turn it on"
+    if (awayHidden) return "LocalSend is hidden " + awayText + "\nIt comes back when you do"
     if (hasIncoming) return "LocalSend: incoming request"
     if (!ready) return "LocalSend is starting"
     var count = localsend.onlineDeviceCount
@@ -86,7 +96,8 @@ Panel {
   }
   readonly property bool customSettings: !!(localsend
     && (localsend.customAlias !== "" || localsend.customDestination !== ""
-        || !localsend.notificationsEnabled || !localsend.openOnRequest))
+        || !localsend.notificationsEnabled || !localsend.openOnRequest
+        || localsend.hideAfterIdleMinutes > 0 || !localsend.hideWhenLocked))
 
   // True for a second after the service opened the panel for a request: the
   // panel takes the keyboard, so a letter typed for another window must not
@@ -150,6 +161,8 @@ Panel {
       else if (key === "f") closeForChooser("destination")
       else if (key === "n") localsend.setNotifications(!localsend.notificationsEnabled)
       else if (key === "o") localsend.setOpenOnRequest(!localsend.openOnRequest)
+      else if (key === "t") localsend.cycleIdleMinutes()
+      else if (key === "w") localsend.setHideWhenLocked(!localsend.hideWhenLocked)
       return
     }
     if (aboutOpen) {
@@ -245,6 +258,7 @@ Panel {
 
   readonly property string captionText: {
     if (!receiverOn) return "OFF  ·  HIDDEN FROM NEARBY DEVICES"
+    if (awayHidden) return "HIDDEN " + awayText.toUpperCase()
     if (!localsend || !ready) return localsend ? String(localsend.phase || "starting").toUpperCase() : "STARTING"
     // The nearby count is on the devices heading; this line names you.
     return aliasShown !== "" ? "VISIBLE AS " + aliasShown.toUpperCase() : "RECEIVER READY"
@@ -255,6 +269,7 @@ Panel {
     if (localsend.actionStatus !== "") return localsend.actionStatus
     if (localsend.lastError !== "") return localsend.lastError
     if (!receiverOn) return "Off: nothing listens and nothing is announced."
+    if (awayHidden) return "Hidden " + awayText + ". It comes back on its own."
     if (payloadReady) return "Pick a device to send to."
     return "Pick what to share, then a device."
   }
@@ -392,7 +407,7 @@ Panel {
               visible: header.hero
               text: root.barGlyph
               textFormat: Text.PlainText
-              color: root.hasIncoming ? root.urgent : (root.receiverOn ? root.foreground : root.dim)
+              color: root.hasIncoming ? root.urgent : (root.visibleNow ? root.foreground : root.dim)
               font.family: root.fontFamily
               font.pixelSize: Style.font.display
               anchors.left: parent.left
@@ -602,10 +617,10 @@ Panel {
             }
           }
 
-          SectionCaption { visible: root.mainShown && root.receiverOn; text: "Share" }
+          SectionCaption { visible: root.mainShown && root.visibleNow; text: "Share" }
 
           KeyRow {
-            visible: root.mainShown && root.receiverOn
+            visible: root.mainShown && root.visibleNow
             iconText: "󰈔"
             label: "Files..."
             keyText: "f"
@@ -616,7 +631,7 @@ Panel {
           }
 
           KeyRow {
-            visible: root.mainShown && root.receiverOn
+            visible: root.mainShown && root.visibleNow
             iconText: "󰉋"
             label: "Folder..."
             keyText: "d"
@@ -627,7 +642,7 @@ Panel {
           }
 
           KeyRow {
-            visible: root.mainShown && root.receiverOn
+            visible: root.mainShown && root.visibleNow
             iconText: "󰅇"
             label: "Clipboard text"
             keyText: "c"
@@ -637,7 +652,7 @@ Panel {
           }
 
           KeyRow {
-            visible: root.mainShown && root.receiverOn && root.payloadReady
+            visible: root.mainShown && root.visibleNow && root.payloadReady
             iconText: "󰒊"
             label: root.payloadReady ? root.localsend.payloadLabel : ""
             labelBold: true
@@ -648,14 +663,14 @@ Panel {
           }
 
           SectionCaption {
-            visible: root.mainShown && root.receiverOn
+            visible: root.mainShown && root.visibleNow
             text: root.nearbyDevices.length > 0
               ? "Nearby devices  ·  " + root.nearbyDevices.length
               : "Nearby devices"
           }
 
           Text {
-            visible: root.mainShown && root.receiverOn && root.nearbyDevices.length === 0
+            visible: root.mainShown && root.visibleNow && root.nearbyDevices.length === 0
             width: parent.width
             text: root.ready ? "None found yet. Open LocalSend on the other device." : "Starting the receiver..."
             textFormat: Text.PlainText
@@ -666,7 +681,7 @@ Panel {
           }
 
           Repeater {
-            model: root.mainShown && root.receiverOn ? root.nearbyDevices : []
+            model: root.mainShown && root.visibleNow ? root.nearbyDevices : []
 
             KeyRow {
               required property var modelData
@@ -696,11 +711,11 @@ Panel {
             }
           }
 
-          Item { visible: root.mainShown && root.receiverOn; width: parent.width; height: Style.space(6) }
-          PanelSeparator { visible: root.mainShown && root.receiverOn; foreground: root.foreground }
+          Item { visible: root.mainShown && root.visibleNow; width: parent.width; height: Style.space(6) }
+          PanelSeparator { visible: root.mainShown && root.visibleNow; foreground: root.foreground }
 
           Button {
-            visible: root.mainShown && root.receiverOn
+            visible: root.mainShown && root.visibleNow
             width: content.width
             text: root.localsend && root.localsend.daemon.refreshing ? "Searching..." : "Search for devices  (r)"
             iconText: "󰑐"
@@ -799,6 +814,28 @@ Panel {
 
           KeyRow {
             visible: root.settingsOpen
+            iconText: "\u{F051F}"
+            label: "Hide after inactivity"
+            value: root.localsend && root.localsend.hideAfterIdleMinutes > 0
+              ? root.localsend.hideAfterIdleMinutes + " min" : "Off"
+            keyText: "t"
+            trailingGlyph: "\u{F00E8}"
+            tooltip: "Off, 5, 10, 15, 30 or 60 minutes without input  (t)"
+            onActivated: root.localsend.cycleIdleMinutes()
+          }
+
+          KeyRow {
+            visible: root.settingsOpen
+            iconText: "\u{F033E}"
+            label: "Hide while locked"
+            keyText: "w"
+            hasSwitch: true
+            checked: !!(root.localsend && root.localsend.hideWhenLocked)
+            onActivated: root.localsend.setHideWhenLocked(!root.localsend.hideWhenLocked)
+          }
+
+          KeyRow {
+            visible: root.settingsOpen
             iconText: "\u{F03CB}"
             label: "Open the panel on a request"
             keyText: "o"
@@ -822,7 +859,7 @@ Panel {
             width: parent.width
             topPadding: Style.space(6)
             text: root.statusIsError ? root.statusText
-              : "A new name or folder restarts the receiver. Nearby devices see the name."
+              : "A new name or folder restarts the receiver. Hidden while away, it comes back when you do."
             textFormat: Text.PlainText
             color: root.statusIsError ? root.urgent : root.muted
             font.family: root.fontFamily
