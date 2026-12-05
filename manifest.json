@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "id": "bredda.localsend",
+  "id": "io.github.nobledoodle.localsend",
   "name": "LocalSend",
-  "version": "2.0.6",
-  "author": "bredda",
+  "version": "2.1.0",
+  "author": "NobleDoodle (fork of bredda)",
   "license": "MIT",
   "description": "Run LocalSend headlessly and manage nearby devices, sharing, and incoming transfers from the Omarchy bar.",
   "kinds": [

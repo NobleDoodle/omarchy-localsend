@@ -1,6 +1,6 @@
 # LocalSend for Omarchy (NobleDoodle fork)
 
-This is a fork of [cryptobredda/omarchy-localsend](https://github.com/cryptobredda/omarchy-localsend) with the fixes below. They were found by a full security and reliability review of upstream `52ddbdd`; the review turned up no serious security problems. The fixes are also offered upstream as a pull request. The plugin id stays `bredda.localsend`, so install either this fork or upstream, not both.
+This is a fork of [cryptobredda/omarchy-localsend](https://github.com/cryptobredda/omarchy-localsend) with the fixes below. They were found by a full security and reliability review of upstream `52ddbdd`; the review turned up no serious security problems. The fixes are also offered upstream as a pull request. This fork has its own plugin id, `io.github.nobledoodle.localsend` (upstream is `bredda.localsend`). Both would run a receiver on port 53317, so install one, not both: remove upstream first with `omarchy plugin remove bredda.localsend --yes`.
 
 ## Fixes in this fork
 
@@ -74,13 +74,13 @@ The LocalSend application is not required. This plugin does not modify user conf
 To update later:
 
 ```bash
-omarchy plugin update bredda.localsend --yes
+omarchy plugin update io.github.nobledoodle.localsend --yes
 ```
 
 ## Remove
 
 ```bash
-omarchy plugin remove bredda.localsend --yes
+omarchy plugin remove io.github.nobledoodle.localsend --yes
 ```
 
 Removal stops the receiver and removes the plugin code. The persistent identity is intentionally retained so reinstalling does not change the device fingerprint. To reset that identity too, remove `$XDG_STATE_HOME/omarchy/localsend-controller`, or `~/.local/state/omarchy/localsend-controller` when `XDG_STATE_HOME` is unset.

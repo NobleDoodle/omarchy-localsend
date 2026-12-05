@@ -314,7 +314,7 @@ Item {
       "--app-name", "LocalSend",
       "--urgency", "normal",
       "--glyph", "󰒊",
-      "--exec", "omarchy-shell -q shell summon bredda.localsend",
+      "--exec", "omarchy-shell -q shell summon io.github.nobledoodle.localsend",
       "Incoming LocalSend request",
       body
     ])
@@ -369,7 +369,7 @@ Item {
       : (paths.length === 1 ? baseName(paths[0]) : paths.length + " files selected")
     actionStatus = "Choose a nearby device"
     actionStatusTimer.restart()
-    Quickshell.execDetached(["omarchy-shell", "-q", "shell", "summon", "bredda.localsend"])
+    Quickshell.execDetached(["omarchy-shell", "-q", "shell", "summon", "io.github.nobledoodle.localsend"])
   }
 
   function clearPayload() {

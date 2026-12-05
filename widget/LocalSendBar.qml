@@ -9,11 +9,11 @@ import qs.Ui
 Panel {
   id: root
 
-  moduleName: "bredda.localsend"
-  ipcTarget: "bredda.localsend"
+  moduleName: "io.github.nobledoodle.localsend"
+  ipcTarget: "io.github.nobledoodle.localsend"
   manageIpc: false
 
-  readonly property var localsend: bar?.shell?.serviceFor("bredda.localsend")
+  readonly property var localsend: bar?.shell?.serviceFor("io.github.nobledoodle.localsend")
   readonly property color foreground: bar ? bar.foreground : Color.foreground
   readonly property color urgent: bar ? bar.urgent : Color.urgent
   readonly property color dim: Qt.darker(foreground, 1.55)
