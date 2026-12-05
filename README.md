@@ -22,8 +22,11 @@ gh attestation verify localsend-controller-x86_64-unknown-linux-gnu \
 
 ## Added in this fork
 
-- **Receiver on/off switch.** The panel header has a switch, as the Bluetooth panel does. You can also right-click the bar icon or press `O` with the panel open. Off stops the controller completely: nothing listens on port `53317` and nothing is announced to the network. A pending request is declined and an active transfer is cancelled. The choice is kept across shell restarts in `$XDG_STATE_HOME/omarchy/localsend-receiver`.
+- **Receiver on/off switch.** The panel's first row is a switch. You can also right-click the bar icon or press `o` with the panel open. Off stops the controller completely: nothing listens on port `53317` and nothing is announced to the network. A pending request is declined and an active transfer is cancelled. The choice is kept across shell restarts in `$XDG_STATE_HOME/omarchy/localsend-receiver`.
 - **Bar icon from the bar's own icon font.** The icon is now the Material Design broadcast glyph 󱜠, with 󱜡 when the receiver is off. It takes the same size, weight and color as the other bar icons. The urgent color and a slow pulse mark a waiting request, and the tooltip shows the receiver's state and how many devices are nearby.
+- **Panel laid out like Omarchroma, with a key for everything.** A glyph header with Settings and About at its right, then rows that each show the key that works them: the receiver switch, Files, Folder and Clipboard, and every nearby device (digits `1`–`9` send to it). Accept, Decline, Cancel and Clear have keys too. Escape backs out of a view before it closes the panel.
+- **Settings.** Device name (what nearby devices see), the folder received files save to, and whether an incoming request sends a notification. They are kept in `$XDG_STATE_HOME/omarchy/localsend-settings.json` and passed to the controller as arguments. A new name or folder restarts the receiver, so it is refused while a request or transfer is in progress. The name field exists only while you edit it, because an editable text field in the shell reads the clipboard on every change.
+- **About.** Plugin and controller versions, port, fingerprint, license, and links to this fork and to upstream.
 
 ### Known, not changed
 
@@ -97,19 +100,27 @@ Keyboard shortcuts while the panel is open:
 | Key | Action |
 | --- | --- |
 | `o` | Turn the receiver on or off |
-| `r` | Refresh nearby devices |
 | `f` | Choose files |
 | `d` | Choose a folder |
 | `c` | Select clipboard text |
+| `1`–`9` | Send to the nearby device on that row |
+| `a` / `n` | Accept / decline an incoming request |
+| `x` or `Delete` | Cancel the active transfer, or else clear the selection |
+| `r` | Search for nearby devices |
+| `s` | Settings: `e` device name, `f` save folder, `n` notifications, `x` reset, `s` back |
+| `?` | About: `g` source, `i` report an issue, `u` upstream, `?` back |
+| `Esc` | Leave the name field or view, then close the panel |
+| `Tab` | Move to the neighboring bar panel |
 
-The receiver uses the alias from an existing LocalSend installation when available. Otherwise, it uses the machine hostname.
+The device name is the one set in Settings. Without one, the receiver uses the alias from an existing LocalSend installation, or else the machine hostname.
 
 ## Runtime Data
 
 - Management socket: `$XDG_RUNTIME_DIR/omarchy-localsend.sock`
 - Persistent identity: `$XDG_STATE_HOME/omarchy/localsend-controller/identity.pem`
 - Verified controller cache: `$XDG_CACHE_HOME/omarchy-localsend/controllers/`
-- Incoming files: XDG Downloads directory, normally `~/Downloads`
+- Settings: `$XDG_STATE_HOME/omarchy/localsend-settings.json`
+- Incoming files: the folder chosen in Settings, otherwise the XDG Downloads directory, normally `~/Downloads`
 
 The socket and identity are created with mode `0600`. Incoming transfers are never accepted automatically.
 

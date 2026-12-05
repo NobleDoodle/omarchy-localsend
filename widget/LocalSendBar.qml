@@ -1,11 +1,20 @@
 import QtQuick
-import QtQuick.Controls
+import QtQuick.Controls as QQC
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 
+// Laid out like Omarchroma: a glyph header with Settings and About at its
+// right, then rows of icon, label, key and switch. Every control shows the key
+// that works it, and every key works without a mouse:
+//   main      o receiver, f/d/c share, 1-9 send to device, a/n accept/decline,
+//             x cancel transfer or clear selection, r search, s settings, ? about
+//   settings  e device name, f save folder, n notifications, x reset, s back
+//   about     g source, i issue, u upstream, ? back
+// Escape leaves the name editor, then the view, then closes the panel.
 Panel {
   id: root
 
@@ -14,23 +23,27 @@ Panel {
   manageIpc: false
 
   readonly property var localsend: bar?.shell?.serviceFor("io.github.nobledoodle.localsend")
-  readonly property color foreground: bar ? bar.foreground : Color.foreground
-  readonly property color urgent: bar ? bar.urgent : Color.urgent
+  readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
+  readonly property color urgent: bar ? bar.urgent : Commons.Color.urgent
   readonly property color dim: Qt.darker(foreground, 1.55)
+  readonly property color muted: Commons.Color.muted
+  readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
+
   readonly property bool receiverOn: !localsend || localsend.receiverEnabled
+  readonly property bool ready: !!(localsend && localsend.ready)
   readonly property bool hasIncoming: !!(localsend && localsend.incoming)
+  readonly property bool payloadReady: !!(localsend && localsend.payloadKind !== "")
   // md-broadcast / md-broadcast-off, like Bluetooth's on and off glyphs.
   readonly property string barGlyph: receiverOn ? "\u{F1720}" : "\u{F1721}"
   readonly property string barTooltip: {
     if (!localsend) return "LocalSend"
     if (!receiverOn) return "LocalSend is off\nRight-click to turn it on"
     if (hasIncoming) return "LocalSend: incoming request"
-    if (!localsend.ready) return "LocalSend is starting"
+    if (!ready) return "LocalSend is starting"
     var count = localsend.onlineDeviceCount
     return "LocalSend: " + count + (count === 1 ? " device nearby" : " devices nearby") + "\nRight-click to turn it off"
   }
-  readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
-  readonly property bool payloadReady: localsend && localsend.payloadKind !== ""
+
   readonly property var nearbyDevices: {
     var list = []
     if (!localsend || !(localsend.devices instanceof Array)) return list
@@ -40,16 +53,117 @@ Panel {
     }
     return list
   }
+  // Digits 1-9 send to the device on that row; more than nine still list.
+  readonly property int deviceKeys: Math.min(9, nearbyDevices.length)
   readonly property var visibleTransfers: {
     if (!localsend || !(localsend.transfers instanceof Array)) return []
     return localsend.transfers.slice(0, 6)
+  }
+  readonly property var activeTransfer: {
+    for (var i = 0; i < visibleTransfers.length; i++) {
+      var transfer = visibleTransfers[i]
+      if (isTransferActive(transfer) && String(transfer.state || "") !== "cancelling") return transfer
+    }
+    return null
+  }
+
+  readonly property string sourceUrl: "https://github.com/NobleDoodle/omarchy-localsend"
+  readonly property string issuesUrl: "https://github.com/NobleDoodle/omarchy-localsend/issues"
+  readonly property string upstreamUrl: "https://github.com/cryptobredda/omarchy-localsend"
+
+  property bool settingsOpen: false
+  property bool aboutOpen: false
+  property bool editingName: false
+  // Set by the name field itself: a Column has no activeFocus of its own.
+  property bool nameFocused: false
+  readonly property bool mainShown: !settingsOpen && !aboutOpen
+
+  readonly property string aliasShown: {
+    if (!localsend) return ""
+    if (localsend.daemon && localsend.daemon.alias) return String(localsend.daemon.alias)
+    return localsend.customAlias
+  }
+  readonly property bool customSettings: !!(localsend
+    && (localsend.customAlias !== "" || localsend.customDestination !== "" || !localsend.notificationsEnabled))
+
+  function showView(view) {
+    editingName = false
+    settingsOpen = view === "settings" ? !settingsOpen : false
+    aboutOpen = view === "about" ? !aboutOpen : false
+  }
+
+  function openLink(url) {
+    Qt.openUrlExternally(url)
+    aboutOpen = false
+    close()
   }
 
   function closeForChooser(kind) {
     close()
     if (!localsend) return
     if (kind === "folder") localsend.chooseFolder()
+    else if (kind === "destination") localsend.chooseDestination()
     else localsend.chooseFiles()
+  }
+
+  function startEditingName() {
+    if (!localsend) return
+    editingName = true
+  }
+
+  function finishEditingName(save, text) {
+    if (!editingName) return
+    var keep = save && localsend ? localsend.setAlias(text) : true
+    if (keep !== false) editingName = false
+    Qt.callLater(function() { keyCatcher.forceActiveFocus() })
+  }
+
+  function sendToIndex(index) {
+    if (!payloadReady || !localsend || localsend.busy) return
+    if (index < 0 || index >= deviceKeys) return
+    localsend.sendToDevice(nearbyDevices[index].fingerprint)
+  }
+
+  // x (or Delete): stop what is moving first, then let go of the selection.
+  function cancelOrClear() {
+    if (!localsend) return
+    if (activeTransfer) localsend.cancelTransfer(activeTransfer.id)
+    else if (payloadReady) localsend.clearPayload()
+  }
+
+  function handleKey(text) {
+    if (!localsend) return
+    var key = String(text || "").toLowerCase()
+    if (key === "s") { showView("settings"); return }
+    if (key === "?") { showView("about"); return }
+
+    if (settingsOpen) {
+      if (key === "e") startEditingName()
+      else if (key === "f") closeForChooser("destination")
+      else if (key === "n") localsend.setNotifications(!localsend.notificationsEnabled)
+      return
+    }
+    if (aboutOpen) {
+      if (key === "g") openLink(sourceUrl)
+      else if (key === "i") openLink(issuesUrl)
+      else if (key === "u") openLink(upstreamUrl)
+      return
+    }
+
+    if (key === "o") { localsend.toggleReceiver(); return }
+    if (!ready) return
+    if (hasIncoming && !localsend.busy) {
+      if (key === "a") { localsend.acceptRequest(localsend.incoming.id); return }
+      if (key === "n") { localsend.declineRequest(localsend.incoming.id); return }
+    }
+    if (key === "r") localsend.refresh()
+    else if (key === "f") closeForChooser("files")
+    else if (key === "d") closeForChooser("folder")
+    else if (key === "c") localsend.chooseClipboard()
+    else {
+      var digit = parseInt(key, 10)
+      if (digit >= 1 && digit <= 9) sendToIndex(digit - 1)
+    }
   }
 
   function deviceGlyph(type) {
@@ -96,9 +210,9 @@ Panel {
 
   function transferMeta(transfer) {
     if (!transfer) return ""
-    var direction = String(transfer.direction || "") === "incoming" ? "FROM " : "TO "
+    var direction = String(transfer.direction || "") === "incoming" ? "From " : "To "
     var alias = transfer.peer ? String(transfer.peer.alias || "Unknown device") : "Unknown device"
-    return direction + alias + "  /  " + (localsend ? localsend.formatBytes(transfer.totalBytes) : "")
+    return direction + alias + "  ·  " + (localsend ? localsend.formatBytes(transfer.totalBytes) : "")
   }
 
   function transferProgress(transfer) {
@@ -113,12 +227,40 @@ Panel {
     return state === "preparing" || state === "transferring" || state === "cancelling"
   }
 
+  function homeShort(path) {
+    var value = String(path || "")
+    var home = Quickshell.env("HOME")
+    if (home && value.indexOf(home + "/") === 0) return "~" + value.substring(home.length)
+    return value
+  }
+
+  readonly property string captionText: {
+    if (!receiverOn) return "OFF  ·  HIDDEN FROM NEARBY DEVICES"
+    if (!localsend || !ready) return localsend ? String(localsend.phase || "starting").toUpperCase() : "STARTING"
+    // The nearby count is on the devices heading; this line names you.
+    return aliasShown !== "" ? "VISIBLE AS " + aliasShown.toUpperCase() : "RECEIVER READY"
+  }
+
+  readonly property string statusText: {
+    if (!localsend) return ""
+    if (localsend.actionStatus !== "") return localsend.actionStatus
+    if (localsend.lastError !== "") return localsend.lastError
+    if (!receiverOn) return "Off: nothing listens and nothing is announced."
+    if (payloadReady) return "Pick a device to send to."
+    return "Pick what to share, then a device."
+  }
+  readonly property bool statusIsError: !!(localsend && localsend.actionStatus === "" && localsend.lastError !== "")
+
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
-  onOpenedChanged: if (opened) {
-    if (localsend) localsend.queueSnapshot()
-    Qt.callLater(function() { keyCatcher.forceActiveFocus() })
+  onOpenedChanged: {
+    if (opened) {
+      if (localsend) localsend.queueSnapshot()
+      Qt.callLater(function() { keyCatcher.forceActiveFocus() })
+    } else {
+      editingName = false
+    }
   }
 
   IpcHandler {
@@ -129,6 +271,7 @@ Panel {
     function hide(): void { root.close() }
     function toggle(): void { root.toggle() }
     function refresh(): string { if (root.localsend) root.localsend.refresh(); return "ok" }
+    function toggleReceiver(): void { if (root.localsend) root.localsend.toggleReceiver() }
   }
 
   BarIconButton {
@@ -166,128 +309,181 @@ Panel {
     bar: root.bar
     open: root.opened
     focusTarget: keyCatcher
-    contentWidth: panel.fittedContentWidth(Style.space(390))
-    contentHeight: panel.fittedContentHeight(contentColumn.implicitHeight, Style.space(620))
+    contentWidth: panel.fittedContentWidth(Style.space(360))
+    contentHeight: panel.fittedContentHeight(content.implicitHeight, Style.space(640))
 
     PanelKeyCatcher {
       id: keyCatcher
       anchors.fill: parent
-      onCloseRequested: root.close()
+      // The name editor takes every key while it has focus.
+      blocked: root.nameFocused
+      onCloseRequested: {
+        if (root.editingName) root.finishEditingName(false, "")
+        else if (root.settingsOpen) root.settingsOpen = false
+        else if (root.aboutOpen) root.aboutOpen = false
+        else root.close()
+      }
       onTabRequested: function(direction) { root.switchPanel(direction) }
-      onTextKey: function(text) {
-        if (!root.localsend) return
-        var key = String(text || "").toLowerCase()
-        if (key === "o") root.localsend.toggleReceiver()
-        else if (key === "r") root.localsend.refresh()
-        else if (!root.localsend.ready) return
-        else if (key === "f") root.closeForChooser("files")
-        else if (key === "d") root.closeForChooser("folder")
-        else if (key === "c") root.localsend.chooseClipboard()
+      onTextKey: function(text) { root.handleKey(text) }
+      // PanelKeyCatcher turns x and Delete into this one signal.
+      onDeleteRequested: {
+        if (root.settingsOpen) { if (root.customSettings && root.localsend) root.localsend.resetSettings() }
+        else if (root.mainShown) root.cancelOrClear()
       }
 
       Flickable {
         id: panelFlick
         anchors.fill: parent
         contentWidth: width
-        contentHeight: contentColumn.implicitHeight
+        contentHeight: content.implicitHeight
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         flickableDirection: Flickable.VerticalFlick
         interactive: contentHeight > height
-        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+        QQC.ScrollBar.vertical: QQC.ScrollBar { policy: QQC.ScrollBar.AsNeeded }
 
         Column {
-          id: contentColumn
+          id: content
+          objectName: "localsendPanelContent"
           width: panelFlick.width
-          spacing: Style.space(12)
+          spacing: Style.space(4)
 
-          PanelHero {
-            width: parent.width
-            title: root.localsend && root.localsend.daemon.alias
-              ? String(root.localsend.daemon.alias)
-              : "LocalSend"
-            meta: !root.receiverOn
-              ? "RECEIVER OFF"
-              : (root.localsend && root.localsend.ready
-                ? "RECEIVER READY"
-                : (root.localsend ? String(root.localsend.phase || "STARTING").toUpperCase() : "STARTING"))
-            detail: !root.receiverOn
-              ? "HIDDEN FROM NEARBY DEVICES"
-              : (root.localsend ? root.localsend.onlineDeviceCount + " NEARBY" : "0 NEARBY")
-            foreground: root.foreground
-            fontFamily: root.fontFamily
-            iconOpacity: root.localsend && root.localsend.ready ? 1.0 : 0.48
-            iconComponent: Component {
-              Image {
-                width: Style.space(54)
-                height: Style.space(54)
-                source: Quickshell.iconPath("localsend", true)
-                fillMode: Image.PreserveAspectFit
-                sourceSize.width: Math.round(width * Screen.devicePixelRatio)
-                sourceSize.height: Math.round(height * Screen.devicePixelRatio)
+          // Main view: a large mark, a bold title and a small tracked line.
+          // Other views keep a title only. Settings and About sit at the
+          // right of the main header.
+          Item {
+            id: header
+            readonly property bool hero: root.mainShown
+            width: content.width
+            height: header.hero
+              ? Math.max(heroIcon.implicitHeight, heroLabels.implicitHeight)
+              : heading.implicitHeight
+
+            Text {
+              id: heroIcon
+              visible: header.hero
+              text: root.barGlyph
+              textFormat: Text.PlainText
+              color: root.hasIncoming ? root.urgent : (root.receiverOn ? root.foreground : root.dim)
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.display
+              anchors.left: parent.left
+              anchors.verticalCenter: parent.verticalCenter
+            }
+
+            Column {
+              id: heroLabels
+              visible: header.hero
+              anchors.left: heroIcon.right
+              anchors.leftMargin: Style.space(14)
+              anchors.right: headerIcons.left
+              anchors.rightMargin: Style.space(8)
+              anchors.verticalCenter: parent.verticalCenter
+              spacing: Style.space(2)
+
+              Text {
+                width: parent.width
+                text: "LocalSend"
+                textFormat: Text.PlainText
+                color: root.foreground
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.title
+                font.bold: true
+                elide: Text.ElideRight
+              }
+
+              Text {
+                width: parent.width
+                text: root.captionText
+                textFormat: Text.PlainText
+                color: Qt.darker(root.foreground, 1.4)
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.caption
+                font.bold: true
+                font.letterSpacing: 1.2
+                elide: Text.ElideRight
               }
             }
-            trailingControl: Component {
-              Row {
-                spacing: Style.space(10)
 
-                PanelActionButton {
-                  anchors.verticalCenter: parent.verticalCenter
-                  visible: root.receiverOn
-                  iconText: root.localsend && root.localsend.daemon.refreshing ? "󰑓" : "󰑐"
-                  tooltipText: "Refresh nearby devices (R)"
-                  foreground: root.foreground
-                  fontFamily: root.fontFamily
-                  enabled: root.localsend && root.localsend.ready && !root.localsend.busy
-                  onClicked: root.localsend.refresh()
-                }
+            Text {
+              id: heading
+              visible: !header.hero
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              text: root.settingsOpen ? "Settings" : "About"
+              textFormat: Text.PlainText
+              color: root.foreground
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.title
+              font.bold: true
+              elide: Text.ElideRight
+            }
 
-                ToggleSwitch {
-                  id: receiverSwitch
-                  anchors.verticalCenter: parent.verticalCenter
-                  checked: root.receiverOn
-                  foreground: root.foreground
-                  onToggled: if (root.localsend) root.localsend.toggleReceiver()
+            Row {
+              id: headerIcons
+              visible: header.hero
+              anchors.right: parent.right
+              anchors.top: parent.top
+              spacing: Style.space(2)
 
-                  PanelToolTip {
-                    visible: receiverSwitch.containsMouse
-                    text: root.receiverOn
-                      ? "Turn the receiver off (O)"
-                      : "Turn the receiver on (O)"
-                    fontFamily: root.fontFamily
-                  }
-                }
+              Button {
+                iconText: "󰒓"
+                tooltipText: "Settings  (s)"
+                foreground: root.foreground
+                onClicked: root.showView("settings")
+              }
+
+              Button {
+                iconText: "󰘥"
+                tooltipText: "About and help  (?)"
+                foreground: root.foreground
+                onClicked: root.showView("about")
               }
             }
           }
+
+          // The fan panel's break between header and controls.
+          Item { visible: header.hero; width: parent.width; height: Style.space(10) }
+          PanelSeparator { visible: header.hero; foreground: root.foreground }
+          Item { visible: header.hero; width: parent.width; height: Style.space(10) }
+
+          // ---------------------------------------------------------------- main
 
           Text {
-            visible: root.localsend && (root.localsend.actionStatus !== "" || root.localsend.lastError !== "")
+            visible: root.mainShown && root.statusText !== ""
             width: parent.width
-            text: root.localsend
-              ? (root.localsend.actionStatus !== "" ? root.localsend.actionStatus : root.localsend.lastError)
-              : ""
-            color: root.localsend && root.localsend.actionStatus !== "" ? root.dim : root.urgent
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.bodySmall
-            wrapMode: Text.WordWrap
+            text: root.statusText
             textFormat: Text.PlainText
+            color: root.statusIsError ? root.urgent : root.muted
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.WordWrap
+            bottomPadding: Style.space(4)
           }
 
-          Column {
-            visible: root.localsend && root.localsend.incoming !== null
-            width: parent.width
-            spacing: Style.space(8)
+          KeyRow {
+            visible: root.mainShown
+            iconText: root.barGlyph
+            label: "Visible to nearby devices"
+            keyText: "o"
+            hasSwitch: true
+            checked: root.receiverOn
+            onActivated: if (root.localsend) root.localsend.toggleReceiver()
+          }
 
-            PanelSectionHeader {
-              text: "INCOMING REQUEST"
-              foreground: root.urgent
-              fontFamily: root.fontFamily
-            }
+          // An incoming request: who, what, and the two answers with their keys.
+          Column {
+            visible: root.mainShown && root.hasIncoming
+            width: parent.width
+            topPadding: Style.space(8)
+            spacing: Style.space(6)
+
+            SectionCaption { text: "Incoming request"; color: root.urgent }
 
             BorderSurface {
               width: parent.width
-              implicitHeight: incomingContent.implicitHeight + Style.space(24)
+              implicitHeight: incomingContent.implicitHeight + Style.space(20)
               color: Style.selectedFillFor(root.urgent, root.urgent)
               borderSpec: Border.flat(root.urgent, 1)
               radius: Style.cornerRadius
@@ -297,59 +493,42 @@ Panel {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                anchors.leftMargin: Style.space(12)
-                anchors.rightMargin: Style.space(12)
-                spacing: Style.space(7)
+                anchors.leftMargin: Style.space(10)
+                anchors.rightMargin: Style.space(10)
+                spacing: Style.space(6)
 
-                RowLayout {
+                Text {
                   width: parent.width
-                  spacing: Style.space(9)
-
-                  Text {
-                    text: "󰇚"
-                    color: root.urgent
-                    font.family: root.fontFamily
-                    font.pixelSize: Style.font.heading
-                  }
-
-                  ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: Style.space(1)
-
-                    Text {
-                      Layout.fillWidth: true
-                      text: root.localsend && root.localsend.incoming
-                        ? String(root.localsend.incoming.sender.alias || "Unknown device")
-                        : "Unknown device"
-                      color: root.foreground
-                      font.family: root.fontFamily
-                      font.pixelSize: Style.font.heading
-                      font.bold: true
-                      elide: Text.ElideRight
-                      textFormat: Text.PlainText
-                    }
-
-                    Text {
-                      Layout.fillWidth: true
-                      text: {
-                        if (!root.localsend || !root.localsend.incoming) return ""
-                        var request = root.localsend.incoming
-                        var files = request.files instanceof Array ? request.files.length : 0
-                        return request.messagePreview !== null && request.messagePreview !== undefined
-                          ? "Wants to share clipboard text"
-                          : files + (files === 1 ? " file" : " files") + "  /  " + root.localsend.formatBytes(request.totalBytes)
-                      }
-                      color: root.dim
-                      font.family: root.fontFamily
-                      font.pixelSize: Style.font.caption
-                      elide: Text.ElideRight
-                      textFormat: Text.PlainText
-                    }
-                  }
+                  text: root.hasIncoming
+                    ? String(root.localsend.incoming.sender.alias || "Unknown device")
+                    : ""
+                  color: root.foreground
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.body
+                  font.bold: true
+                  elide: Text.ElideRight
+                  textFormat: Text.PlainText
                 }
 
                 Text {
-                  visible: root.localsend && root.localsend.incoming && root.localsend.incoming.messagePreview !== null && root.localsend.incoming.messagePreview !== undefined
+                  width: parent.width
+                  text: {
+                    if (!root.hasIncoming) return ""
+                    var request = root.localsend.incoming
+                    var files = request.files instanceof Array ? request.files.length : 0
+                    return request.messagePreview !== null && request.messagePreview !== undefined
+                      ? "Wants to share clipboard text"
+                      : files + (files === 1 ? " file" : " files") + "  ·  " + root.localsend.formatBytes(request.totalBytes)
+                  }
+                  color: root.muted
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.caption
+                  elide: Text.ElideRight
+                  textFormat: Text.PlainText
+                }
+
+                Text {
+                  visible: root.hasIncoming && root.localsend.incoming.messagePreview !== null && root.localsend.incoming.messagePreview !== undefined
                   width: parent.width
                   text: visible ? String(root.localsend.incoming.messagePreview || "") : ""
                   color: root.foreground
@@ -365,415 +544,523 @@ Panel {
                   width: parent.width
                   spacing: Style.space(8)
 
-                  DecisionButton {
+                  Button {
                     width: (parent.width - parent.spacing) / 2
-                    label: "Decline"
-                    foreground: root.urgent
-                    enabled: root.localsend && !root.localsend.busy
-                    onClicked: if (root.localsend && root.localsend.incoming) root.localsend.declineRequest(root.localsend.incoming.id)
-                  }
-
-                  DecisionButton {
-                    width: (parent.width - parent.spacing) / 2
-                    label: "Accept"
+                    text: "Decline  (n)"
+                    bordered: true
                     foreground: root.foreground
-                    filled: true
-                    enabled: root.localsend && !root.localsend.busy
-                    onClicked: if (root.localsend && root.localsend.incoming) root.localsend.acceptRequest(root.localsend.incoming.id)
+                    fontFamily: root.fontFamily
+                    enabled: !root.localsend.busy
+                    onClicked: if (root.hasIncoming) root.localsend.declineRequest(root.localsend.incoming.id)
+                  }
+
+                  Button {
+                    width: (parent.width - parent.spacing) / 2
+                    text: "Accept  (a)"
+                    bordered: true
+                    foreground: root.foreground
+                    fontFamily: root.fontFamily
+                    enabled: !root.localsend.busy
+                    onClicked: if (root.hasIncoming) root.localsend.acceptRequest(root.localsend.incoming.id)
                   }
                 }
               }
             }
           }
 
-          PanelSeparator {
-            foreground: root.foreground
+          SectionCaption { visible: root.mainShown && root.receiverOn; text: "Share" }
+
+          KeyRow {
+            visible: root.mainShown && root.receiverOn
+            iconText: "󰈔"
+            label: "Files..."
+            keyText: "f"
+            enabled: root.ready && !root.localsend.choosing
+            trailingGlyph: root.payloadReady && root.localsend.payloadKind === "files"
+              && String(root.localsend.payloadLabel).indexOf("Folder:") !== 0 ? "󰄬" : ""
+            onActivated: root.closeForChooser("files")
           }
 
-          Column {
-            width: parent.width
-            spacing: Style.space(9)
-
-            PanelSectionHeader {
-              text: "CHOOSE WHAT TO SHARE"
-              foreground: root.foreground
-              fontFamily: root.fontFamily
-            }
-
-            Row {
-              width: parent.width
-              spacing: Style.space(7)
-
-              ActionTile {
-                width: (parent.width - parent.spacing * 2) / 3
-                iconText: "󰈔"
-                label: "Files"
-                enabled: root.localsend && root.localsend.ready && !root.localsend.choosing
-                selected: root.localsend && root.localsend.payloadKind === "files" && root.localsend.selectedPaths.length > 1
-                onClicked: root.closeForChooser("files")
-              }
-
-              ActionTile {
-                width: (parent.width - parent.spacing * 2) / 3
-                iconText: "󰉋"
-                label: "Folder"
-                enabled: root.localsend && root.localsend.ready && !root.localsend.choosing
-                selected: root.localsend && root.localsend.payloadKind === "files" && root.localsend.selectedPaths.length === 1 && String(root.localsend.payloadLabel).indexOf("Folder:") === 0
-                onClicked: root.closeForChooser("folder")
-              }
-
-              ActionTile {
-                width: (parent.width - parent.spacing * 2) / 3
-                iconText: "󰅇"
-                label: "Clipboard"
-                enabled: root.localsend && root.localsend.ready
-                selected: root.localsend && root.localsend.payloadKind === "clipboard"
-                onClicked: if (root.localsend) root.localsend.chooseClipboard()
-              }
-            }
-
-            BorderSurface {
-              visible: root.payloadReady
-              width: parent.width
-              implicitHeight: payloadRow.implicitHeight + Style.space(14)
-              color: Style.selectedFillFor(root.foreground, Color.accent)
-              borderSpec: Border.controlSpec("normal", root.foreground, Color.accent)
-              radius: Style.cornerRadius
-
-              RowLayout {
-                id: payloadRow
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                anchors.leftMargin: Style.space(10)
-                anchors.rightMargin: Style.space(7)
-                spacing: Style.space(8)
-
-                Text {
-                  text: "󰒊"
-                  color: root.foreground
-                  font.family: root.fontFamily
-                  font.pixelSize: Style.font.body
-                }
-
-                Text {
-                  Layout.fillWidth: true
-                  text: root.localsend ? root.localsend.payloadLabel : ""
-                  color: root.foreground
-                  font.family: root.fontFamily
-                  font.pixelSize: Style.font.body
-                  font.bold: true
-                  elide: Text.ElideMiddle
-                  textFormat: Text.PlainText
-                }
-
-                PanelActionButton {
-                  iconText: "󰅖"
-                  tooltipText: "Clear selection"
-                  foreground: root.foreground
-                  fontFamily: root.fontFamily
-                  onClicked: root.localsend.clearPayload()
-                }
-              }
-            }
-
-            Text {
-              width: parent.width
-              text: root.payloadReady
-                ? "Select a nearby device to send now."
-                : "Pick files, a folder, or clipboard text first."
-              color: root.dim
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.caption
-              horizontalAlignment: Text.AlignHCenter
-            }
+          KeyRow {
+            visible: root.mainShown && root.receiverOn
+            iconText: "󰉋"
+            label: "Folder..."
+            keyText: "d"
+            enabled: root.ready && !root.localsend.choosing
+            trailingGlyph: root.payloadReady
+              && String(root.localsend.payloadLabel).indexOf("Folder:") === 0 ? "󰄬" : ""
+            onActivated: root.closeForChooser("folder")
           }
 
-          PanelSeparator {
-            foreground: root.foreground
+          KeyRow {
+            visible: root.mainShown && root.receiverOn
+            iconText: "󰅇"
+            label: "Clipboard text"
+            keyText: "c"
+            enabled: root.ready
+            trailingGlyph: root.payloadReady && root.localsend.payloadKind === "clipboard" ? "󰄬" : ""
+            onActivated: root.localsend.chooseClipboard()
           }
 
-          Column {
-            width: parent.width
-            spacing: Style.space(8)
-
-            PanelSectionHeader {
-              text: "NEARBY DEVICES"
-              foreground: root.foreground
-              fontFamily: root.fontFamily
-            }
-
-            Text {
-              visible: root.nearbyDevices.length === 0
-              width: parent.width
-              text: !root.receiverOn
-                ? "LocalSend is off. Turn it on to send and receive."
-                : (root.localsend && root.localsend.ready
-                  ? "No nearby devices found."
-                  : "Starting the LocalSend receiver...")
-              color: root.dim
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.body
-              horizontalAlignment: Text.AlignHCenter
-              wrapMode: Text.WordWrap
-            }
-
-            Column {
-              width: parent.width
-              spacing: Style.space(5)
-
-              Repeater {
-                model: root.nearbyDevices
-
-                DeviceRow {
-                  required property var modelData
-                  width: parent.width
-                  device: modelData
-                }
-              }
-            }
+          KeyRow {
+            visible: root.mainShown && root.receiverOn && root.payloadReady
+            iconText: "󰒊"
+            label: root.payloadReady ? root.localsend.payloadLabel : ""
+            labelBold: true
+            value: "Clear"
+            keyText: "x"
+            trailingGlyph: "󰅖"
+            onActivated: root.localsend.clearPayload()
           }
 
-          PanelSeparator {
-            visible: root.visibleTransfers.length > 0
-            foreground: root.foreground
-          }
-
-          Column {
-            visible: root.visibleTransfers.length > 0
-            width: parent.width
-            spacing: Style.space(8)
-
-            PanelSectionHeader {
-              text: "ACTIVITY"
-              foreground: root.foreground
-              fontFamily: root.fontFamily
-            }
-
-            Column {
-              width: parent.width
-              spacing: Style.space(6)
-
-              Repeater {
-                model: root.visibleTransfers
-
-                TransferRow {
-                  required property var modelData
-                  width: parent.width
-                  transfer: modelData
-                }
-              }
-            }
+          SectionCaption {
+            visible: root.mainShown && root.receiverOn
+            text: root.nearbyDevices.length > 0
+              ? "Nearby devices  ·  " + root.nearbyDevices.length
+              : "Nearby devices"
           }
 
           Text {
-            visible: !!(root.localsend && root.localsend.daemon.destination)
+            visible: root.mainShown && root.receiverOn && root.nearbyDevices.length === 0
             width: parent.width
-            text: visible ? "Incoming files save to " + String(root.localsend.daemon.destination) : ""
-            color: Qt.darker(root.dim, 1.18)
+            text: root.ready ? "None found yet. Open LocalSend on the other device." : "Starting the receiver..."
+            textFormat: Text.PlainText
+            color: root.muted
             font.family: root.fontFamily
             font.pixelSize: Style.font.caption
-            horizontalAlignment: Text.AlignHCenter
-            elide: Text.ElideMiddle
+            wrapMode: Text.WordWrap
+          }
+
+          Repeater {
+            model: root.mainShown && root.receiverOn ? root.nearbyDevices : []
+
+            KeyRow {
+              required property var modelData
+              required property int index
+              iconText: root.deviceGlyph(modelData.type)
+              label: String(modelData.alias || "Unknown device")
+              value: String(modelData.model || "")
+              keyText: index < 9 ? String(index + 1) : ""
+              // Sends only once something is picked; until then it is a list.
+              enabled: root.payloadReady && !root.localsend.busy
+              dimmedWhenDisabled: false
+              trailingGlyph: root.payloadReady ? "󰒊" : ""
+              tooltip: root.payloadReady ? "Send to " + label + (keyText !== "" ? "  (" + keyText + ")" : "") : ""
+              onActivated: root.localsend.sendToDevice(modelData.fingerprint)
+            }
+          }
+
+          SectionCaption { visible: root.mainShown && root.visibleTransfers.length > 0; text: "Activity" }
+
+          Repeater {
+            model: root.mainShown ? root.visibleTransfers : []
+
+            TransferRow {
+              required property var modelData
+              width: content.width
+              transfer: modelData
+            }
+          }
+
+          Item { visible: root.mainShown && root.receiverOn; width: parent.width; height: Style.space(6) }
+          PanelSeparator { visible: root.mainShown && root.receiverOn; foreground: root.foreground }
+
+          Button {
+            visible: root.mainShown && root.receiverOn
+            width: content.width
+            text: root.localsend && root.localsend.daemon.refreshing ? "Searching..." : "Search for devices  (r)"
+            iconText: "󰑐"
+            foreground: root.foreground
+            enabled: root.ready && !root.localsend.busy
+            onClicked: root.localsend.refresh()
+          }
+
+          Text {
+            visible: root.mainShown && !!(root.localsend && root.localsend.daemon.destination)
+            width: parent.width
+            topPadding: Style.space(4)
+            text: visible ? "Received files save to " + root.homeShort(root.localsend.daemon.destination) : ""
             textFormat: Text.PlainText
+            color: root.muted
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+            elide: Text.ElideMiddle
+          }
+
+          // ------------------------------------------------------------ settings
+
+          Item { visible: root.settingsOpen; width: parent.width; height: Style.space(6) }
+
+          KeyRow {
+            visible: root.settingsOpen && !root.editingName
+            iconText: "󰌢"
+            label: "Device name"
+            value: root.localsend
+              ? (root.localsend.customAlias !== "" ? root.localsend.customAlias
+                : (root.aliasShown !== "" ? root.aliasShown + " (default)" : "Default"))
+              : ""
+            keyText: "e"
+            trailingGlyph: "󰏫"
+            onActivated: root.startEditingName()
+          }
+
+          // Created only while editing: an editable text field in the shell
+          // reads the clipboard on every change, so none exists otherwise.
+          Loader {
+            id: nameLoader
+            active: root.settingsOpen && root.editingName
+            visible: active
+            width: content.width
+            sourceComponent: Column {
+              width: content.width
+              spacing: Style.space(4)
+
+              TextField {
+                id: nameField
+                width: parent.width
+                foreground: root.foreground
+                font.family: root.fontFamily
+                maximumLength: root.localsend ? root.localsend.maxAliasLength : 64
+                placeholderText: root.aliasShown !== "" ? root.aliasShown : "Device name"
+                text: root.localsend ? root.localsend.customAlias : ""
+                Component.onCompleted: { forceActiveFocus(); selectAll() }
+                Component.onDestruction: root.nameFocused = false
+                onActiveFocusChanged: {
+                  root.nameFocused = activeFocus
+                  // Clicking elsewhere in the panel leaves without saving.
+                  if (!activeFocus && root.editingName) root.finishEditingName(false, "")
+                }
+                onAccepted: root.finishEditingName(true, text)
+                Keys.onEscapePressed: function(event) {
+                  root.finishEditingName(false, "")
+                  event.accepted = true
+                }
+              }
+
+              Text {
+                width: parent.width
+                text: "Enter saves, Esc cancels. Leave it empty for the default."
+                textFormat: Text.PlainText
+                color: root.muted
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.caption
+                wrapMode: Text.WordWrap
+              }
+            }
+          }
+
+          KeyRow {
+            visible: root.settingsOpen
+            iconText: "󰉋"
+            label: "Save to"
+            value: root.localsend
+              ? (root.localsend.customDestination !== "" ? root.homeShort(root.localsend.customDestination)
+                : (root.localsend.daemon.destination ? root.homeShort(root.localsend.daemon.destination) + " (default)" : "Downloads"))
+              : ""
+            valueElide: Text.ElideLeft
+            keyText: "f"
+            trailingGlyph: "󰝰"
+            onActivated: root.closeForChooser("destination")
+          }
+
+          KeyRow {
+            visible: root.settingsOpen
+            iconText: "󰂚"
+            label: "Notify on incoming requests"
+            keyText: "n"
+            hasSwitch: true
+            checked: !!(root.localsend && root.localsend.notificationsEnabled)
+            onActivated: root.localsend.setNotifications(!root.localsend.notificationsEnabled)
+          }
+
+          Text {
+            visible: root.settingsOpen
+            width: parent.width
+            topPadding: Style.space(6)
+            text: root.statusIsError ? root.statusText
+              : "A new name or folder restarts the receiver. Nearby devices see the name."
+            textFormat: Text.PlainText
+            color: root.statusIsError ? root.urgent : root.muted
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.WordWrap
+          }
+
+          Item { visible: root.settingsOpen; width: parent.width; height: Style.space(6) }
+          PanelSeparator { visible: root.settingsOpen; foreground: root.foreground }
+
+          Button {
+            visible: root.settingsOpen && root.customSettings
+            width: content.width
+            text: "Reset to defaults  (x)"
+            iconText: "󰑓"
+            foreground: root.foreground
+            onClicked: root.localsend.resetSettings()
+          }
+
+          Button {
+            visible: root.settingsOpen
+            width: content.width
+            text: "Back  (s)"
+            iconText: "󰌍"
+            foreground: root.foreground
+            onClicked: root.showView("settings")
+          }
+
+          // --------------------------------------------------------------- about
+
+          Item { visible: root.aboutOpen; width: parent.width; height: Style.space(6) }
+
+          Repeater {
+            model: root.aboutOpen ? [
+              { label: "Plugin", value: root.localsend && root.localsend.manifest ? String(root.localsend.manifest.version || "unknown") : "unknown" },
+              { label: "Controller", value: root.localsend && root.localsend.daemon.controllerVersion ? String(root.localsend.daemon.controllerVersion) : "not running" },
+              { label: "Port", value: root.localsend && root.localsend.daemon.port ? String(root.localsend.daemon.port) : "53317" },
+              { label: "Fingerprint", value: root.localsend && root.localsend.daemon.fingerprint ? String(root.localsend.daemon.fingerprint).substring(0, 16) + "…" : "not running" },
+              { label: "License", value: "MIT  ·  © cryptobredda, NobleDoodle" }
+            ] : []
+            delegate: Item {
+              id: fact
+              required property var modelData
+              width: content.width
+              height: Math.max(factLabel.implicitHeight, factValue.implicitHeight) + Style.space(4)
+
+              Text {
+                id: factLabel
+                text: fact.modelData.label
+                textFormat: Text.PlainText
+                color: root.muted
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.caption
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+              }
+
+              Text {
+                id: factValue
+                text: fact.modelData.value
+                textFormat: Text.PlainText
+                color: root.foreground
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.body
+                horizontalAlignment: Text.AlignRight
+                anchors.left: factLabel.right
+                anchors.leftMargin: Style.space(10)
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                elide: Text.ElideLeft
+              }
+            }
+          }
+
+          Item { visible: root.aboutOpen; width: parent.width; height: Style.space(6) }
+          PanelSeparator { visible: root.aboutOpen; foreground: root.foreground }
+
+          Button {
+            visible: root.aboutOpen
+            width: content.width
+            text: "Source on GitHub  (g)"
+            iconText: "󰊤"
+            foreground: root.foreground
+            onClicked: root.openLink(root.sourceUrl)
+          }
+
+          Button {
+            visible: root.aboutOpen
+            width: content.width
+            text: "Report an issue  (i)"
+            iconText: "󰘥"
+            foreground: root.foreground
+            onClicked: root.openLink(root.issuesUrl)
+          }
+
+          Button {
+            visible: root.aboutOpen
+            width: content.width
+            text: "Original by cryptobredda  (u)"
+            iconText: "󰓁"
+            foreground: root.foreground
+            onClicked: root.openLink(root.upstreamUrl)
+          }
+
+          Button {
+            visible: root.aboutOpen
+            width: content.width
+            text: "Back  (?)"
+            iconText: "󰌍"
+            foreground: root.foreground
+            onClicked: root.showView("about")
           }
         }
       }
     }
   }
 
-  component ActionTile: CursorSurface {
-    id: tile
+  // A small muted heading between groups of rows, like Omarchroma's
+  // "Show in panel".
+  component SectionCaption: Text {
+    width: content.width
+    topPadding: Style.space(10)
+    bottomPadding: Style.space(2)
+    textFormat: Text.PlainText
+    color: root.muted
+    font.family: root.fontFamily
+    font.pixelSize: Style.font.caption
+    elide: Text.ElideRight
+  }
+
+  // Omarchroma's row: icon, label, an optional muted value, the key that
+  // works it, then a switch or a glyph in the switch's column. The whole row
+  // clicks.
+  component KeyRow: Item {
+    id: keyRow
 
     property string iconText: ""
     property string label: ""
-    property bool selected: false
-    signal clicked()
+    property bool labelBold: false
+    property string value: ""
+    property int valueElide: Text.ElideRight
+    property string keyText: ""
+    property bool hasSwitch: false
+    property bool checked: false
+    property string trailingGlyph: ""
+    property string tooltip: ""
+    property bool dimmedWhenDisabled: true
+    signal activated()
 
-    foreground: root.foreground
-    current: selected
-    fill: Style.hoverFillFor(root.foreground, Color.accent)
-    currentFill: Style.selectedFillFor(root.foreground, Color.accent)
-    implicitHeight: Style.space(62)
+    readonly property color tint: enabled || !dimmedWhenDisabled ? root.foreground : root.dim
 
-    Column {
-      anchors.centerIn: parent
-      spacing: Style.space(4)
+    width: content.width
+    height: Math.max(Style.spacing.controlHeight, rowLabel.implicitHeight)
 
-      Text {
-        anchors.horizontalCenter: parent.horizontalCenter
-        text: tile.iconText
-        color: tile.enabled ? root.foreground : root.dim
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.heading
-      }
-
-      Text {
-        anchors.horizontalCenter: parent.horizontalCenter
-        text: tile.label
-        color: tile.enabled ? root.foreground : root.dim
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.caption
-        font.bold: tile.selected
-      }
-    }
-
-    MouseArea {
+    Rectangle {
       anchors.fill: parent
-      hoverEnabled: true
-      enabled: tile.enabled
-      cursorShape: tile.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-      onClicked: tile.clicked()
+      anchors.leftMargin: -Style.space(4)
+      anchors.rightMargin: -Style.space(4)
+      radius: Style.cornerRadius
+      color: rowMouse.containsMouse && keyRow.enabled && !keyRow.hasSwitch
+        ? Style.hoverFillFor(root.foreground, Commons.Color.accent) : "transparent"
     }
-  }
-
-  component DecisionButton: BorderSurface {
-    id: decision
-
-    property string label: ""
-    property color foreground: root.foreground
-    property bool filled: false
-    signal clicked()
-
-    implicitHeight: Style.space(36)
-    color: filled
-      ? (mouse.containsMouse ? Style.focusFillFor(foreground, Color.accent) : Style.selectedFillFor(foreground, Color.accent))
-      : (mouse.containsMouse ? Style.hoverFillFor(foreground, Color.accent) : "transparent")
-    borderSpec: Border.controlSpec(mouse.containsMouse ? "hover-cursor" : "normal", foreground, Color.accent)
-    radius: Style.cornerRadius
-    opacity: enabled ? 1.0 : 0.45
 
     Text {
-      anchors.centerIn: parent
-      text: decision.label
-      color: decision.foreground
+      id: rowIcon
+      text: keyRow.iconText
+      color: keyRow.tint
       font.family: root.fontFamily
       font.pixelSize: Style.font.body
-      font.bold: true
+      width: Style.space(18)
+      anchors.left: parent.left
+      anchors.verticalCenter: parent.verticalCenter
     }
 
-    MouseArea {
-      id: mouse
-      anchors.fill: parent
-      hoverEnabled: true
-      enabled: decision.enabled
-      cursorShape: decision.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-      onClicked: decision.clicked()
-    }
-  }
-
-  component DeviceRow: CursorSurface {
-    id: deviceRow
-
-    property var device: null
-    readonly property string alias: device ? String(device.alias || "Unknown device") : "Unknown device"
-    readonly property string subtitle: {
-      if (!device) return ""
-      var parts = []
-      if (device.model) parts.push(String(device.model))
-      if (device.type) parts.push(String(device.type).toUpperCase())
-      if (parts.length === 0 && device.address) parts.push(String(device.address.host || ""))
-      return parts.join("  /  ")
+    Text {
+      id: rowLabel
+      text: keyRow.label
+      textFormat: Text.PlainText
+      color: keyRow.tint
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.body
+      font.bold: keyRow.labelBold
+      elide: Text.ElideRight
+      width: Math.min(implicitWidth, rowKey.x - x - Style.space(10) - (rowValue.text !== "" ? Style.space(60) : 0))
+      anchors.left: rowIcon.right
+      anchors.leftMargin: Style.space(8)
+      anchors.verticalCenter: parent.verticalCenter
     }
 
-    foreground: root.foreground
-    fill: Style.hoverFillFor(root.foreground, Color.accent)
-    implicitHeight: Style.space(54)
-
-    RowLayout {
-      anchors.fill: parent
+    Text {
+      id: rowValue
+      text: keyRow.value
+      textFormat: Text.PlainText
+      color: root.muted
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.caption
+      horizontalAlignment: Text.AlignRight
+      elide: keyRow.valueElide
+      anchors.left: rowLabel.right
       anchors.leftMargin: Style.space(10)
-      anchors.rightMargin: Style.space(8)
-      spacing: Style.space(9)
+      anchors.right: rowKey.left
+      anchors.rightMargin: Style.space(10)
+      anchors.verticalCenter: parent.verticalCenter
+    }
 
-      Text {
-        text: root.deviceGlyph(deviceRow.device ? deviceRow.device.type : "")
-        color: root.payloadReady ? root.foreground : root.dim
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.heading
-      }
+    Text {
+      id: rowKey
+      text: keyRow.keyText
+      textFormat: Text.PlainText
+      color: root.muted
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.caption
+      anchors.right: rowSwitch.left
+      anchors.rightMargin: Style.space(10)
+      anchors.verticalCenter: parent.verticalCenter
+    }
 
-      ColumnLayout {
-        Layout.fillWidth: true
-        spacing: Style.space(1)
+    ToggleSwitch {
+      id: rowSwitch
+      opacity: keyRow.hasSwitch ? 1 : 0
+      enabled: keyRow.hasSwitch
+      checked: keyRow.checked
+      foreground: root.foreground
+      anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      onToggled: keyRow.activated()
+    }
 
-        Text {
-          Layout.fillWidth: true
-          text: deviceRow.alias
-          color: root.foreground
-          font.family: root.fontFamily
-          font.pixelSize: Style.font.body
-          font.bold: root.payloadReady
-          elide: Text.ElideRight
-          textFormat: Text.PlainText
-        }
-
-        Text {
-          Layout.fillWidth: true
-          text: deviceRow.subtitle
-          color: root.dim
-          font.family: root.fontFamily
-          font.pixelSize: Style.font.caption
-          elide: Text.ElideRight
-          textFormat: Text.PlainText
-        }
-      }
-
-      BorderSurface {
-        implicitWidth: sendLabel.implicitWidth + Style.space(16)
-        implicitHeight: Style.space(28)
-        color: root.payloadReady ? Style.selectedFillFor(root.foreground, Color.accent) : "transparent"
-        borderSpec: root.payloadReady ? Border.controlSpec("normal", root.foreground, Color.accent) : Border.none()
-        radius: Style.cornerRadius
-
-        Text {
-          id: sendLabel
-          anchors.centerIn: parent
-          text: root.payloadReady ? "SEND" : "SELECT"
-          color: root.payloadReady ? root.foreground : root.dim
-          font.family: root.fontFamily
-          font.pixelSize: Style.font.caption
-          font.bold: true
-          font.letterSpacing: 0.8
-        }
-      }
+    // In the switch's column, so keys stay lined up down the panel.
+    Text {
+      visible: !keyRow.hasSwitch && keyRow.trailingGlyph !== ""
+      text: keyRow.trailingGlyph
+      color: keyRow.tint
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.body
+      anchors.centerIn: rowSwitch
     }
 
     MouseArea {
+      id: rowMouse
       anchors.fill: parent
+      // The switch takes its own clicks.
+      anchors.rightMargin: keyRow.hasSwitch ? rowSwitch.width : 0
       hoverEnabled: true
-      enabled: root.payloadReady && root.localsend && !root.localsend.busy
-      cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-      onClicked: if (deviceRow.device) root.localsend.sendToDevice(deviceRow.device.fingerprint)
+      enabled: keyRow.enabled
+      cursorShape: keyRow.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+      onClicked: keyRow.activated()
+    }
+
+    PanelToolTip {
+      visible: keyRow.tooltip !== "" && rowMouse.containsMouse
+      text: keyRow.tooltip
+      fontFamily: root.fontFamily
     }
   }
 
-  component TransferRow: CursorSurface {
+  component TransferRow: Item {
     id: transferRow
 
     property var transfer: null
     readonly property bool active: root.isTransferActive(transfer)
     readonly property real progress: root.transferProgress(transfer)
     readonly property bool failed: transfer && String(transfer.state || "") === "failed"
+    // Only the first active transfer answers x; it shows the key.
+    readonly property bool keyed: transfer && root.activeTransfer && root.activeTransfer.id === transfer.id
 
-    foreground: root.foreground
-    implicitHeight: transferBody.implicitHeight + Style.space(16)
+    implicitHeight: transferBody.implicitHeight + Style.space(8)
 
     Column {
       id: transferBody
       anchors.left: parent.left
       anchors.right: parent.right
       anchors.verticalCenter: parent.verticalCenter
-      anchors.leftMargin: Style.space(10)
-      anchors.rightMargin: Style.space(8)
-      spacing: Style.space(5)
+      spacing: Style.space(4)
 
       RowLayout {
         width: parent.width
         spacing: Style.space(8)
 
         Text {
-          text: transfer && String(transfer.direction || "") === "incoming" ? "󰁅" : "󰁝"
+          Layout.preferredWidth: Style.space(18)
+          text: transferRow.transfer && String(transferRow.transfer.direction || "") === "incoming" ? "󰁅" : "󰁝"
           color: transferRow.failed ? root.urgent : (transferRow.active ? root.foreground : root.dim)
           font.family: root.fontFamily
           font.pixelSize: Style.font.body
@@ -781,7 +1068,7 @@ Panel {
 
         ColumnLayout {
           Layout.fillWidth: true
-          spacing: Style.space(1)
+          spacing: 0
 
           Text {
             Layout.fillWidth: true
@@ -796,7 +1083,7 @@ Panel {
           Text {
             Layout.fillWidth: true
             text: root.transferMeta(transferRow.transfer)
-            color: root.dim
+            color: root.muted
             font.family: root.fontFamily
             font.pixelSize: Style.font.caption
             elide: Text.ElideRight
@@ -807,7 +1094,7 @@ Panel {
         Text {
           text: transferRow.transfer && String(transferRow.transfer.direction || "") === "incoming" && root.isTextMessage(transferRow.transfer)
             ? "COPIED"
-            : root.stateLabel(transfer ? transfer.state : "")
+            : root.stateLabel(transferRow.transfer ? transferRow.transfer.state : "")
           color: transferRow.failed ? root.urgent : (transferRow.active ? root.foreground : root.dim)
           font.family: root.fontFamily
           font.pixelSize: Style.font.caption
@@ -815,31 +1102,40 @@ Panel {
           font.letterSpacing: 0.6
         }
 
+        Text {
+          visible: transferRow.keyed
+          text: "x"
+          color: root.muted
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+        }
+
         PanelActionButton {
           visible: transferRow.active
           iconText: "󰜺"
-          tooltipText: "Cancel transfer"
+          tooltipText: transferRow.keyed ? "Cancel transfer  (x)" : "Cancel transfer"
           foreground: root.foreground
           hoverColor: root.urgent
           fontFamily: root.fontFamily
-          enabled: root.localsend && !root.localsend.busy && transfer && String(transfer.state || "") !== "cancelling"
+          enabled: root.localsend && !root.localsend.busy && transferRow.transfer && String(transferRow.transfer.state || "") !== "cancelling"
           onClicked: if (transferRow.transfer) root.localsend.cancelTransfer(transferRow.transfer.id)
         }
       }
 
       Rectangle {
-        visible: transferRow.active || transferRow.progress > 0
+        // Only while it moves: a finished transfer says so in its label.
+        visible: transferRow.active
         width: parent.width
         height: Style.space(3)
         radius: height / 2
-        color: Qt.darker(root.foreground, 2.2)
+        color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.18)
 
         Rectangle {
           width: parent.width * transferRow.progress
           height: parent.height
           radius: parent.radius
           color: transferRow.failed ? root.urgent : root.foreground
-          Behavior on width { NumberAnimation { duration: 140; easing.type: Easing.OutQuad } }
+          Behavior on width { NumberAnimation { duration: Style.duration(140); easing.type: Easing.OutCubic } }
         }
       }
     }

@@ -28,6 +28,20 @@ Item {
   }
   property bool receiverEnabled: true
 
+  // Settings from the panel's Settings view, in
+  // $XDG_STATE_HOME/omarchy/localsend-settings.json. An empty name or folder
+  // means the default: the LocalSend app's name or the host name, and the
+  // XDG Downloads folder. Both reach the daemon as argv, never a shell string.
+  readonly property string settingsPath: {
+    var stateHome = Quickshell.env("XDG_STATE_HOME")
+    if (!stateHome) stateHome = Quickshell.env("HOME") + "/.local/state"
+    return stateHome + "/omarchy/localsend-settings.json"
+  }
+  readonly property int maxAliasLength: 64
+  property string customAlias: ""
+  property string customDestination: ""
+  property bool notificationsEnabled: true
+
   property bool ready: false
   property string phase: "starting"
   property string lastError: ""
@@ -136,6 +150,96 @@ Item {
     setReceiverEnabled(!receiverEnabled)
   }
 
+  // The daemon rejects control characters and anything over 128 characters;
+  // this keeps names to what fits a LocalSend device list.
+  function cleanAlias(text) {
+    return String(text || "").replace(/[\u0000-\u001f\u007f]/g, "").trim().substring(0, maxAliasLength)
+  }
+
+  function validDestination(path) {
+    var value = String(path || "")
+    return value === "" || (value.charAt(0) === "/" && value.length <= 4096 && !/[\u0000-\u001f\u007f]/.test(value))
+  }
+
+  function loadSettings() {
+    var raw = String(settingsFile.text() || "")
+    if (raw === "" || raw.length > 16384) return
+    var parsed = null
+    try { parsed = JSON.parse(raw) } catch (error) { return }
+    if (!parsed || typeof parsed !== "object") return
+    customAlias = cleanAlias(parsed.alias)
+    customDestination = validDestination(parsed.destination) ? String(parsed.destination || "") : ""
+    notificationsEnabled = parsed.notifications !== false
+  }
+
+  function saveSettings() {
+    settingsFile.setText(JSON.stringify({
+      alias: customAlias,
+      destination: customDestination,
+      notifications: notificationsEnabled
+    }, null, 2) + "\n")
+  }
+
+  // A new name or folder needs a daemon restart, which declines a waiting
+  // request and cancels a transfer: refuse while one is in progress.
+  function settingsBlocked() {
+    if (incoming || hasActiveTransfer) {
+      lastError = "Finish or cancel the current transfer first"
+      actionStatusTimer.restart()
+      return true
+    }
+    return false
+  }
+
+  function applyDaemonSettings() {
+    lastError = ""
+    saveSettings()
+    if (receiverEnabled) restartDaemon()
+  }
+
+  function setAlias(text) {
+    var name = cleanAlias(text)
+    if (name === customAlias) return true
+    if (settingsBlocked()) return false
+    customAlias = name
+    applyDaemonSettings()
+    actionStatus = name === "" ? "Using the default device name" : "Device name changed"
+    actionStatusTimer.restart()
+    return true
+  }
+
+  function setDestination(path) {
+    var folder = String(path || "")
+    if (!validDestination(folder) || folder === customDestination) return
+    if (settingsBlocked()) return
+    customDestination = folder
+    applyDaemonSettings()
+    actionStatus = folder === "" ? "Saving to Downloads" : "Save folder changed"
+    actionStatusTimer.restart()
+  }
+
+  function chooseDestination() {
+    if (settingsBlocked()) return
+    startChooser("destination")
+  }
+
+  function setNotifications(enabled) {
+    notificationsEnabled = enabled === true
+    saveSettings()
+  }
+
+  function resetSettings() {
+    var restart = customAlias !== "" || customDestination !== ""
+    if (restart && settingsBlocked()) return
+    customAlias = ""
+    customDestination = ""
+    notificationsEnabled = true
+    saveSettings()
+    if (restart && receiverEnabled) restartDaemon()
+    actionStatus = "Settings reset"
+    actionStatusTimer.restart()
+  }
+
   function startDaemon() {
     if (!receiverEnabled) {
       phase = "off"
@@ -145,7 +249,10 @@ Item {
     _intentionalStop = false
     ready = false
     phase = "starting"
-    daemonProcess.command = ["setpriv", "--pdeathsig", "TERM", controllerPath, "daemon"]
+    var command = ["setpriv", "--pdeathsig", "TERM", controllerPath, "daemon"]
+    if (customAlias !== "") command.push("--alias", customAlias)
+    if (customDestination !== "") command.push("--destination", customDestination)
+    daemonProcess.command = command
     daemonProcess.running = true
   }
 
@@ -299,7 +406,7 @@ Item {
 
   function notifyIncoming(request) {
     var id = String(request.id || "")
-    if (id === "" || _notifiedRequests[id]) return
+    if (id === "" || _notifiedRequests[id] || !notificationsEnabled) return
     var next = ({})
     for (var key in _notifiedRequests) next[key] = _notifiedRequests[key]
     next[id] = true
@@ -337,7 +444,9 @@ Item {
     _chooserMode = mode
     _chooserOutput = ""
     _chooserError = ""
-    chooserProcess.command = mode === "folder"
+    chooserProcess.command = mode === "destination"
+      ? ["omarchy-file-select", "--title", "Save LocalSend files to", "--directory"]
+      : mode === "folder"
       ? ["omarchy-file-select", "--title", "Share a folder with LocalSend", "--directory"]
       : ["omarchy-file-select", "--title", "Share files with LocalSend", "--multiple"]
     chooserProcess.running = true
@@ -362,6 +471,11 @@ Item {
     var paths = []
     for (var i = 0; i < lines.length; i++) if (lines[i].length > 0) paths.push(lines[i])
     if (paths.length === 0) return
+    if (_chooserMode === "destination") {
+      setDestination(paths[0])
+      Quickshell.execDetached(["omarchy-shell", "-q", "shell", "summon", "io.github.nobledoodle.localsend"])
+      return
+    }
     payloadKind = "files"
     selectedPaths = paths
     payloadLabel = _chooserMode === "folder"
@@ -406,6 +520,7 @@ Item {
 
   Component.onCompleted: {
     receiverEnabled = String(receiverStateFile.text() || "").trim() !== "off"
+    loadSettings()
     if (!receiverEnabled) phase = "off"
   }
 
@@ -420,6 +535,14 @@ Item {
   FileView {
     id: receiverStateFile
     path: root.receiverStatePath
+    blockLoading: true
+    atomicWrites: true
+    printErrors: false
+  }
+
+  FileView {
+    id: settingsFile
+    path: root.settingsPath
     blockLoading: true
     atomicWrites: true
     printErrors: false
