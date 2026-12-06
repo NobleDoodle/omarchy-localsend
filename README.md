@@ -1,5 +1,7 @@
 # LocalSend for Omarchy (NobleDoodle fork)
 
+![LocalSend panel with an incoming request, next to its Settings view](preview.png)
+
 This is a fork of [cryptobredda/omarchy-localsend](https://github.com/cryptobredda/omarchy-localsend) with the fixes below. They were found by a full security and reliability review of upstream `52ddbdd`; the review turned up no serious security problems. The fixes are also offered upstream as a pull request. This fork has its own plugin id, `io.github.nobledoodle.localsend` (upstream is `bredda.localsend`). Both would run a receiver on port 53317, so install one, not both: remove upstream first with `omarchy plugin remove bredda.localsend --yes`.
 
 ## Fixes in this fork
@@ -36,8 +38,6 @@ gh attestation verify localsend-controller-x86_64-unknown-linux-gnu \
 - Incoming requests show the alias the sender chose. Any device on the network can call itself "Alex's Phone", so accept only what you expect.
 
 A native Omarchy Shell integration for [LocalSend](https://localsend.org/) that runs entirely in the background. Discover devices, choose files or clipboard text, review incoming requests, and track transfers without opening the LocalSend GUI.
-
-![LocalSend panel with an incoming request, next to its Settings view](preview.png)
 
 ## Features
 
