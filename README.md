@@ -37,7 +37,7 @@ gh attestation verify localsend-controller-x86_64-unknown-linux-gnu \
 
 A native Omarchy Shell integration for [LocalSend](https://localsend.org/) that runs entirely in the background. Discover devices, choose files or clipboard text, review incoming requests, and track transfers without opening the LocalSend GUI.
 
-![LocalSend panel showing a nearby device](preview.png)
+![LocalSend panel with an incoming request, next to its Settings view](preview.png)
 
 ## Features
 
